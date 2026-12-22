@@ -118,6 +118,41 @@ func imageTests() {
     check("a reference to a missing file stays text",
           !Images.render("![](images/\(UUID().uuidString).png)", [:]).string.contains("\u{FFFC}"))
 
+    // Resizing: drag the dot on the corner, real mouse events in the queue.
+    let index = (tv.string as NSString).range(of: "\u{FFFC}").location
+    let start = tv.imageFrame(at: index) ?? .zero
+    check("the image has a frame", abs(start.width - 200) < 1 && abs(start.height - 100) < 1, start)
+    tv.updateResizeHandle(at: NSPoint(x: start.midX, y: start.midY))
+    let handle = tv.subviews.compactMap { $0 as? ResizeHandle }.first
+    check("the handle shows on the corner", handle.map { !$0.isHidden && abs($0.frame.midX - start.maxX) < 1 && abs($0.frame.midY - start.maxY) < 1 } == true,
+          handle?.frame as Any)
+    func mouse(_ type: NSEvent.EventType, _ p: NSPoint, clicks: Int = 1) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: tv.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+    }
+    let corner = NSPoint(x: start.maxX, y: start.maxY)
+    NSApp.postEvent(mouse(.leftMouseDragged, NSPoint(x: corner.x - 40, y: corner.y - 20)), atStart: false)
+    NSApp.postEvent(mouse(.leftMouseDragged, NSPoint(x: corner.x - 80, y: corner.y - 40)), atStart: false)
+    NSApp.postEvent(mouse(.leftMouseUp, NSPoint(x: corner.x - 80, y: corner.y - 40)), atStart: false)
+    handle?.mouseDown(with: mouse(.leftMouseDown, corner))
+    let small = tv.imageFrame(at: index) ?? .zero
+    check("dragging the corner resizes, proportions kept", abs(small.width - 120) <= 1 && abs(small.height - 60) <= 1
+          && small.origin == start.origin, small)
+    pump(autosave)
+    let sized = "![|120](images/\(first))"
+    check("the size is saved in the note", disk().contains(sized), disk())
+    check("a sized reference is still an image", Images.names(in: sized) == [first] && Images.strip(sized).isEmpty
+          && Images.text(of: Images.render(sized, [:])) == sized)
+    tv.undoManager!.undo()
+    check("⌘Z undoes the resize", abs((tv.imageFrame(at: index) ?? .zero).width - 200) < 1 && tv.plainText == saved,
+          tv.imageFrame(at: index) as Any)
+    tv.undoManager!.redo()
+    tv.updateResizeHandle(at: NSPoint(x: start.minX + 5, y: start.minY + 5))
+    handle?.mouseDown(with: mouse(.leftMouseDown, corner, clicks: 2))
+    check("double-clicking the dot restores the automatic size", tv.plainText == saved, tv.plainText)
+    tv.updateResizeHandle(at: NSPoint(x: 5, y: 5))
+    check("the handle hides away from images", handle?.isHidden == true)
+
     // ⌘S
     let out = dir.appendingPathComponent("out", isDirectory: true)
     try! fm.createDirectory(at: out, withIntermediateDirectories: true)

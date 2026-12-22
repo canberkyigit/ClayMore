@@ -136,7 +136,7 @@ final class EditorTextView: NSTextView {
 
     /// Puts images below the line at `index` (or the cursor), on that line if it's blank. The cursor ends up after them.
     func insertImages(_ names: [String], at index: Int? = nil) {
-        let images = names.compactMap(NoteImage.init(name:))
+        let images = names.compactMap { NoteImage(name: $0) }
         guard !images.isEmpty else { return }
         let text = string as NSString
         let at = min(index ?? NSMaxRange(selectedRange()), text.length)
@@ -165,17 +165,123 @@ final class EditorTextView: NSTextView {
         didChangeText()
     }
 
-    private func image(at event: NSEvent) -> NoteImage? {
-        guard let storage = textStorage, storage.length > 0 else { return nil }
-        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        // A click on the right half counts as after the image.
-        return [index, index - 1].lazy.filter { $0 >= 0 && $0 < storage.length }
-            .compactMap { storage.attribute(.attachment, at: $0, effectiveRange: nil) as? NoteImage }.first
+    private func image(at index: Int) -> NoteImage? {
+        guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
+        return storage.attribute(.attachment, at: index, effectiveRange: nil) as? NoteImage
+    }
+
+    /// Where the image at `index` is drawn, in this view's coordinates.
+    func imageFrame(at index: Int) -> NSRect? {
+        guard image(at: index) != nil, let layout = textLayoutManager,
+              let location = layout.location(layout.documentRange.location, offsetBy: index) else { return nil }
+        var found: NSTextLayoutFragment?
+        layout.enumerateTextLayoutFragments(from: location, options: .ensuresLayout) { found = $0; return false }
+        guard let fragment = found else { return nil }
+        let frame = fragment.frameForTextAttachment(at: location)
+        guard !frame.isEmpty else { return nil }
+        let origin = fragment.layoutFragmentFrame.origin
+        return frame.offsetBy(dx: origin.x + textContainerOrigin.x, dy: origin.y + textContainerOrigin.y)
+    }
+
+    /// The image under a point; `margin` widens it so its corner handle can be reached.
+    private func imageIndex(at point: NSPoint, margin: CGFloat = 0) -> Int? {
+        let index = characterIndexForInsertion(at: point)
+        // The right half of an image counts as after it.
+        return [index, index - 1].first { imageFrame(at: $0)?.insetBy(dx: -margin, dy: -margin).contains(point) == true }
+    }
+
+    // MARK: Resizing images
+
+    private lazy var resizeHandle: ResizeHandle = {
+        let handle = ResizeHandle(frame: NSRect(x: 0, y: 0, width: ResizeHandle.size, height: ResizeHandle.size))
+        handle.onDrag = { [weak self] in self?.resizeImage(with: $0) }
+        handle.isHidden = true
+        addSubview(handle)
+        return handle
+    }()
+    /// The image the handle is on.
+    private var handleIndex: Int?
+
+    /// Shows the handle on the image under the mouse, or hides it.
+    func updateResizeHandle(at point: NSPoint?) {
+        // Most notes have no images: don't look anything up on every mouse move.
+        guard handleIndex != nil || string.contains("\u{FFFC}") else { return }
+        handleIndex = point.flatMap { imageIndex(at: $0, margin: ResizeHandle.size / 2) }
+        guard let index = handleIndex, let frame = imageFrame(at: index) else {
+            handleIndex = nil
+            resizeHandle.isHidden = true
+            return
+        }
+        resizeHandle.setFrameOrigin(NSPoint(x: frame.maxX - ResizeHandle.size / 2, y: frame.maxY - ResizeHandle.size / 2))
+        resizeHandle.isHidden = false
+    }
+
+    private func resizeImage(with event: NSEvent) {
+        guard let window, let index = handleIndex, let image = image(at: index), let frame = imageFrame(at: index) else { return }
+        let original = image.width
+        var width = original
+        if event.clickCount == 2 {
+            width = nil
+        } else {
+            let start = convert(event.locationInWindow, from: nil)
+            let available = (textContainer?.size.width ?? bounds.width) - 2 * (textContainer?.lineFragmentPadding ?? 0)
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+                let p = convert(next.locationInWindow, from: nil)
+                // Follow whichever direction the mouse moved further in.
+                let dx = p.x - start.x, dy = (p.y - start.y) * frame.width / frame.height
+                let wanted = frame.width + (abs(dx) > abs(dy) ? dx : dy)
+                width = max(NoteImage.minWidth, min(wanted, available)).rounded()
+                image.width = width
+                textStorage?.edited(.editedAttributes, range: NSRange(location: index, length: 1), changeInLength: 0)
+                layoutSubtreeIfNeeded()
+                if let now = imageFrame(at: index) {
+                    resizeHandle.setFrameOrigin(NSPoint(x: now.maxX - ResizeHandle.size / 2, y: now.maxY - ResizeHandle.size / 2))
+                }
+            }
+        }
+        // The drag changed the image in place; swap in a resized copy so ⌘Z has the old one to go back to.
+        image.width = original
+        guard width != original, let resized = NoteImage(name: image.name, width: width) else { return }
+        breakUndoCoalescing()
+        let selection = selectedRange()
+        replace(NSRange(location: index, length: 1), with: resized.string(baseAttributes))
+        setSelectedRange(selection)
+        undoManager?.setActionName("Resize Image")
+        updateResizeHandle(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if !trackingAreas.contains(where: { $0.userInfo?["images"] != nil }) {
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                           owner: self, userInfo: ["images": true]))
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        updateResizeHandle(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        updateResizeHandle(at: nil)
+    }
+
+    // Typing, switching notes and resizing the window all move images.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if handleIndex != nil { updateResizeHandle(at: nil) }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        if handleIndex != nil { updateResizeHandle(at: nil) }
     }
 
     /// Double-clicking an image opens it full size.
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2, let image = image(at: event) {
+        if event.clickCount == 2, let image = imageIndex(at: convert(event.locationInWindow, from: nil)).flatMap(image(at:)) {
             NSWorkspace.shared.open(Store.shared.imageURL(image.name))
         } else {
             super.mouseDown(with: event)

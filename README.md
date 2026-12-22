@@ -53,8 +53,8 @@ To update later: `git pull && ./build.sh install`.
 
 **Images in notes**
 - Paste a copied image or screenshot with **⌘V**, drop one on the line you want, or right-click a line → *Insert Image…* (**⇧⌘I**). It goes below that line.
-- Large images are scaled down to fit; double-click one to open it full size.
-- The note stays plain text: images are kept in `notes/images/`, and the text refers to them as `![](images/….png)`.
+- Large images are scaled down to fit. Point at one and drag the dot on its corner to resize it (double-click the dot for the automatic size). Double-click the image to open it full size.
+- The note stays plain text: images are kept in `notes/images/`, and the text refers to them as `![](images/….png)`, or `![|300](images/….png)` once resized to 300 points wide.
 
 **Files**
 - Drop any other file on the window or the Dock icon to open it as a note, whatever its extension. Files that aren't text open as a hex dump. The original file isn't changed.

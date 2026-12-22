@@ -143,6 +143,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         Store.shared.currentNoteID = id
         let text = Store.shared.noteText(id)
         let attrs = baseAttributes
+        textView.updateResizeHandle(at: nil)
         textView.baseAttributes = attrs
         textView.string = text
         if Images.names(in: text).isEmpty {

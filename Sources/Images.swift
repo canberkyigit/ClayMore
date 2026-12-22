@@ -2,12 +2,13 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Images inside notes. A note stays a plain .txt file: each image is a file in notes/images,
-/// and the text refers to it with a Markdown line, `![](images/<id>.png)`.
+/// and the text refers to it with a Markdown line, `![](images/<id>.png)`, or `![|300](images/<id>.png)`
+/// once it's been resized to 300 points wide (the way Obsidian writes it).
 enum Images {
     static let maxSize = 50_000_000
 
     private static let reference = try! NSRegularExpression(
-        pattern: #"!\[\]\(images/([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\.[A-Za-z0-9]{1,5})\)"#)
+        pattern: #"!\[(?:\|(\d{1,4}))?\]\(images/([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\.[A-Za-z0-9]{1,5})\)"#)
 
     static func isImage(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
@@ -35,24 +36,25 @@ enum Images {
 
     /// Names of the images a text refers to.
     static func names(in text: String) -> [String] {
-        guard text.contains("![](images/") else { return [] }
+        guard text.contains("](images/") else { return [] }
         let ns = text as NSString
-        return reference.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
+        return reference.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 2)) }
     }
 
     /// The text without its images, for titles, search and tasks.
     static func strip(_ text: String) -> String {
-        guard text.contains("![](images/") else { return text }
+        guard text.contains("](images/") else { return text }
         return reference.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
     }
 
     /// Text → what the editor shows: references whose file exists become images.
     static func render(_ text: String, _ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
         let out = NSMutableAttributedString(string: text, attributes: attributes)
-        guard text.contains("![](images/") else { return out }
+        guard text.contains("](images/") else { return out }
         let ns = text as NSString
         for match in reference.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
-            guard let image = NoteImage(name: ns.substring(with: match.range(at: 1))) else { continue }
+            let width = match.range(at: 1).location == NSNotFound ? nil : Double(ns.substring(with: match.range(at: 1)))
+            guard let image = NoteImage(name: ns.substring(with: match.range(at: 2)), width: width.map { CGFloat($0) }) else { continue }
             out.replaceCharacters(in: match.range, with: image.string(attributes))
         }
         return out
@@ -74,13 +76,17 @@ enum Images {
 /// An image in the editor, scaled down to fit.
 final class NoteImage: NSTextAttachment {
     let name: String
+    /// Width the user chose, in points; nil fits the image to the editor.
+    var width: CGFloat?
+    static let minWidth: CGFloat = 40
     private static let maxHeight: CGFloat = 420
 
-    var reference: String { "![](images/\(name))" }
+    var reference: String { "![\(width.map { "|\(Int($0))" } ?? "")](images/\(name))" }
 
-    init?(name: String) {
+    init?(name: String, width: CGFloat? = nil) {
         guard let picture = NSImage(contentsOf: Store.shared.imageURL(name)) else { return nil }
         self.name = name
+        self.width = width
         super.init(data: nil, ofType: nil)
         image = picture
     }
@@ -98,8 +104,36 @@ final class NoteImage: NSTextAttachment {
     override func attachmentBounds(for attributes: [NSAttributedString.Key: Any], location: NSTextLocation,
                                    textContainer: NSTextContainer?, proposedLineFragment: CGRect, position: CGPoint) -> CGRect {
         guard let size = image?.size, size.width > 0, size.height > 0 else { return .zero }
-        let width = (textContainer?.size.width ?? proposedLineFragment.width) - 2 * (textContainer?.lineFragmentPadding ?? 0)
-        let scale = min(1, max(40, width) / size.width, Self.maxHeight / size.height)
+        let available = max(Self.minWidth, (textContainer?.size.width ?? proposedLineFragment.width) - 2 * (textContainer?.lineFragmentPadding ?? 0))
+        let scale = width.map { min(max($0, Self.minWidth), available) / size.width }
+            ?? min(1, available / size.width, Self.maxHeight / size.height)
         return CGRect(x: 0, y: 0, width: floor(size.width * scale), height: floor(size.height * scale))
     }
+}
+
+/// The dot on the corner of the image under the mouse. Dragging it resizes the image, keeping its proportions;
+/// double-clicking it goes back to the automatic size.
+final class ResizeHandle: NSView {
+    static let size: CGFloat = 20 // easier to grab than the dot it draws
+    var onDrag: ((NSEvent) -> Void)?
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dot = NSBezierPath(ovalIn: bounds.insetBy(dx: 5, dy: 5))
+        NSColor.controlAccentColor.setFill()
+        dot.fill()
+        NSColor.white.setStroke()
+        dot.lineWidth = 1.5
+        dot.stroke()
+    }
+
+    override func resetCursorRects() {
+        if #available(macOS 15, *) {
+            addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
+        } else {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onDrag?(event) }
 }

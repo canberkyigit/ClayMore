@@ -4,7 +4,13 @@ final class BoardView: FlippedView {
     private(set) var columns: [ColumnView] = []
     private var popover: NSPopover?
     /// Off while the notes are hidden: there's nothing to separate.
-    var showsSeparator = true { didSet { needsDisplay = true } }
+    var showsSeparator = true {
+        didSet {
+            needsDisplay = true
+            notesGlow.isHidden = showsSeparator
+        }
+    }
+    private let notesGlow = EdgeGlow(color: .systemRed, toolTip: "Show the notes")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -14,6 +20,7 @@ final class BoardView: FlippedView {
             columns.append(c)
             addSubview(c)
         }
+        addSubview(notesGlow)
         resizeSubviews(withOldSize: .zero)
         // Archiving and restoring change the Done column.
         NotificationCenter.default.addObserver(forName: Store.archiveDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -34,6 +41,7 @@ final class BoardView: FlippedView {
         for (i, c) in columns.enumerated() {
             c.frame = NSRect(x: bounds.width - width + left + CGFloat(i) * (w + gap), y: Theme.topInset, width: w, height: h)
         }
+        notesGlow.frame = NSRect(x: bounds.width - right, y: Theme.topInset, width: right, height: h)
     }
 
     override func draw(_ dirtyRect: NSRect) {

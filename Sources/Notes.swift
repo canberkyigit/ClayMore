@@ -9,7 +9,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private let listScroll = NSScrollView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addButton = NSButton()
-    private let boardGlow = BoardGlow()
+    private let boardGlow = EdgeGlow(color: .systemBlue, toolTip: "Show the board")
     /// On while the board is hidden.
     var showsBoardGlow = false { didSet { boardGlow.isHidden = !showsBoardGlow } }
     /// Called with the selected text when the user turns it into a task.
@@ -86,7 +86,6 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         editorScroll.layer?.cornerRadius = 12
         editorScroll.layer?.masksToBounds = true
         addSubview(editorScroll)
-        boardGlow.isHidden = true
         addSubview(boardGlow)
 
         resizeSubviews(withOldSize: .zero)

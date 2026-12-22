@@ -18,7 +18,8 @@ private func dragDivider(in window: NSWindow) {
     drag(from: start, to: 3) {
         check("dragging to the left edge leaves only notes", split.boardHidden && !split.notesHidden
               && split.subviews[1].frame.width >= width - 1, split.subviews.map(\.frame))
-        let glow = split.subviews[1].subviews.compactMap { $0 as? BoardGlow }.first
+        let glow = split.subviews[1].subviews.compactMap { $0 as? EdgeGlow }.first
+        let redGlow = split.subviews[0].subviews.compactMap { $0 as? EdgeGlow }.first
         check("a glowing line marks the hidden board", glow?.isHidden == false)
         let again = MainSplitView(frame: split.frame, board: BoardView(frame: .zero), notes: NotesView(frame: .zero))
         check("the hidden side is remembered", again.boardHidden && !again.notesHidden, again.subviews.map(\.frame))
@@ -29,8 +30,10 @@ private func dragDivider(in window: NSWindow) {
             drag(from: split.subviews[0].frame.maxX, to: width - 3) {
                 check("dragging to the right edge leaves only the board", split.notesHidden && !split.boardHidden
                       && split.subviews[0].frame.width >= width - 1, split.subviews.map(\.frame))
+                check("a red line marks the hidden notes, the blue one is off", redGlow?.isHidden == false && glow?.isHidden == true)
                 check("typing can't reach the hidden notes", !(window.firstResponder is EditorTextView))
                 drag(from: width - 8, to: width - 500) {
+                    check("the red line goes away with the notes back", redGlow?.isHidden == true)
                     check("dragging in from the right brings the notes back", !split.notesHidden && !split.boardHidden,
                           split.subviews.map(\.frame))
                     split.setPosition(0, ofDividerAt: 0)

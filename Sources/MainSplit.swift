@@ -180,13 +180,18 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     }
 }
 
-/// Glowing line in the margin left of the notes while the board is hidden: the board is there, pull it out.
+/// Glowing line in the margin on the side where something is hidden: it's there, pull it out.
+/// Its color tells the modes apart: blue on the left for just notes, red on the right for just the board.
 /// Clicks and drags on it go to `MainSplitView`.
-final class BoardGlow: NSView {
+final class EdgeGlow: NSView {
     private let line = CAGradientLayer()
+    private let color: NSColor
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(color: NSColor, toolTip: String) {
+        self.color = color
+        super.init(frame: .zero)
+        self.toolTip = toolTip
+        isHidden = true
         wantsLayer = true
         layer?.addSublayer(line)
         line.cornerRadius = 1.5
@@ -195,7 +200,6 @@ final class BoardGlow: NSView {
         line.shadowRadius = 5
         line.shadowOpacity = 1
         setBright(false)
-        toolTip = "Show the board"
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -204,7 +208,6 @@ final class BoardGlow: NSView {
 
     // Also called when the appearance or the accent color changes.
     override func updateLayer() {
-        let color = NSColor.controlAccentColor
         line.colors = [0, 1, 1, 0].map { color.withAlphaComponent($0).cgColor }
         line.shadowColor = color.cgColor
     }
@@ -213,7 +216,7 @@ final class BoardGlow: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        line.frame = NSRect(x: 5, y: 0, width: 3, height: bounds.height)
+        line.frame = NSRect(x: (bounds.width - 3) / 2, y: 0, width: 3, height: bounds.height)
         CATransaction.commit()
     }
 

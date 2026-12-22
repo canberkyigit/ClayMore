@@ -34,6 +34,10 @@ enum MainMenu {
             item("Quit ClayMore", #selector(NSApplication.terminate(_:)), "q"),
         ])
 
+        submenu("File", [
+            item("Save As…", #selector(AppDelegate.saveToFile(_:)), "s"),
+        ])
+
         submenu("Edit", [
             item("Undo", Selector(("undo:")), "z"),
             item("Redo", Selector(("redo:")), "z", [.command, .shift]),

@@ -3,7 +3,7 @@ import AppKit
 /// Notes pane: a clickable list of notes on the left, a plain-text editor on the right.
 /// A note's title is its first line; edits autosave and move the note to the top of its group (pinned / others).
 final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
-    let textView: NSTextView
+    let textView: EditorTextView
     private let editorScroll: NSScrollView
     private let list = NoteListTableView()
     private let listScroll = NSScrollView()
@@ -34,8 +34,8 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private var notes: [NoteMeta] { Store.shared.notes }
 
     override init(frame: NSRect) {
-        editorScroll = NSTextView.scrollableTextView()
-        textView = editorScroll.documentView as! NSTextView
+        editorScroll = EditorTextView.scrollableTextView()
+        textView = editorScroll.documentView as! EditorTextView
         super.init(frame: frame)
 
         titleLabel.attributedStringValue = Theme.headerString("Notes")
@@ -184,6 +184,38 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         focusEditor()
     }
 
+    // MARK: - Files
+
+    /// Opens a file's text as a new note, from the top.
+    func openFile(text: String, path: String) {
+        onNewNote?()
+        let meta = Store.shared.createNote(text: text, file: path)
+        selections[meta.id] = NSRange(location: 0, length: 0)
+        open(meta.id)
+        focusEditor()
+    }
+
+    var canSaveToFile: Bool { !editorIsEmpty && window?.attachedSheet == nil }
+
+    /// ⌘S: saves a copy of the open note anywhere on the Mac. The note itself keeps autosaving here.
+    func saveToFile() {
+        guard canSaveToFile, let window else { return }
+        flush() // the title may be newer than the last autosave
+        guard let meta = notes.first(where: { $0.id == currentID }) else { return }
+        let text = textView.string
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = Files.suggestedName(for: meta)
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        if let folder = meta.file.map({ ($0 as NSString).deletingLastPathComponent }), FileManager.default.fileExists(atPath: folder) {
+            panel.directoryURL = URL(fileURLWithPath: folder, isDirectory: true)
+        }
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try Files.write(text, to: url) } catch { NSAlert(error: error).runModal() }
+        }
+    }
+
     func focusEditor() { window?.makeFirstResponder(textView) }
 
     @objc private func addClicked() { newNote() }
@@ -209,7 +241,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         let blank = editorIsEmpty
         let hidden = IndexSet(notes.indices.filter { row in
             let id = notes[row].id
-            return (id == currentID && blank) || (Search.isActive && !matchesSearch(id))
+            return (id == currentID && blank) || (Search.isActive && !matchesSearch(notes[row]))
         })
         let current = list.hiddenRowIndexes
         guard hidden != current else { return }
@@ -219,10 +251,13 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         syncingSelection = false
     }
 
-    private func matchesSearch(_ id: UUID) -> Bool {
-        // The open note may have unsaved edits.
-        Search.matches(folded: id == currentID ? Search.fold(textView.string) : Store.shared.searchText(ofNote: id))
+    private func matchesSearch(_ meta: NoteMeta) -> Bool {
+        // The open note may have unsaved edits. A file's name isn't part of its text.
+        let text = meta.id == currentID ? Search.fold(textView.string) : Store.shared.searchText(ofNote: meta.id)
+        return Search.matches(folded: meta.file == nil ? text : Search.fold(meta.title) + "\n" + text)
     }
+
+    var hasMatch: Bool { list.hiddenRowIndexes.count < notes.count }
 
     /// Opens the first matching note at its first match (↩ / ↓ in the search field). False if no note matches.
     func openFirstMatch(focusList: Bool) -> Bool {
@@ -410,6 +445,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         // URLs never span lines, so the edited paragraphs are all that can change.
         let range = text.paragraphRange(for: NSRange(location: start, length: end - start))
         // Skip the detector (and the relayout) when there's nothing that could be or was a link.
+        guard range.length < 1_000_000 else { return } // a huge opened file: not worth the wait
         let paragraphs = text.substring(with: range).lowercased()
         let mayHaveLinks = paragraphs.contains("://") || paragraphs.contains("www.") || paragraphs.contains("@")
         var hadLinks = false

@@ -3,6 +3,8 @@ import AppKit
 final class BoardView: FlippedView {
     private(set) var columns: [ColumnView] = []
     private var popover: NSPopover?
+    /// Off while the notes are hidden: there's nothing to separate.
+    var showsSeparator = true { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -32,6 +34,7 @@ final class BoardView: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         Theme.windowBG.setFill()
         dirtyRect.fill()
+        guard showsSeparator else { return }
         // Board | Notes separator, right next to the (invisible) split divider, spanning the panels only.
         Theme.divider.setFill()
         NSRect(x: bounds.maxX - 1, y: Theme.topInset, width: 1, height: max(0, bounds.height - Theme.topInset - 12)).fill()
@@ -58,6 +61,8 @@ final class BoardView: FlippedView {
     var onAdd: (() -> Void)?
 
     func applySearch() { columns.forEach { $0.applySearch() } }
+
+    var hasMatch: Bool { columns.contains { $0.firstVisibleRow != nil } }
 
     /// Selects the first matching card (↩ / ↓ in the search field when no note matches).
     func focusFirstMatch() -> Bool {

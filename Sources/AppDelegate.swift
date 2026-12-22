@@ -1,16 +1,13 @@
 import AppKit
 import ServiceManagement
 
-final class SplitView: NSSplitView {
-    // Layer-backed split views draw the divider themselves (drawDivider isn't called), so keep it
-    // invisible and let BoardView draw a separator limited to the panels' height.
-    override var dividerColor: NSColor { Theme.windowBG }
-}
-
-final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, NSMenuItemValidation, NSTextFieldDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFieldDelegate {
     private var window: NSWindow!
     private var board: BoardView!
     private var notes: NotesView!
+    private var split: MainSplitView!
+    /// Files that launched the app; they arrive before the window exists.
+    private var filesToOpen: [URL] = []
     private let searchBox = SearchBox()
     private var launchedAtLogin = false
     private var windowWasClosed = false
@@ -43,20 +40,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
         let boardWidth = floor(size.width * 0.55)
         board = BoardView(frame: NSRect(x: 0, y: 0, width: boardWidth, height: size.height))
         notes = NotesView(frame: NSRect(x: boardWidth + 1, y: 0, width: size.width - boardWidth - 1, height: size.height))
-        let split = SplitView(frame: NSRect(origin: .zero, size: size))
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.delegate = self
-        split.addSubview(board)
-        split.addSubview(notes)
-        split.autosaveName = "ClayMoreSplit"
+        split = MainSplitView(frame: NSRect(origin: .zero, size: size), board: board, notes: notes)
+        split.onPanesChanged = { [weak self] in self?.panesChanged() }
         // Selected note text → task at the top of Todo; focus stays in the note.
         notes.onCreateTask = { [weak self] text in self?.board.createTask(fromNote: text, column: 0, row: 0, focus: false) }
         // Anything new is shown, even if it wouldn't match the current search.
         notes.onNewNote = { [weak self] in self?.setSearch("") }
         board.onAdd = { [weak self] in self?.setSearch("") }
         // Root view: the split fills it, the search field floats in the title bar strip above it.
-        let root = NSView(frame: split.frame)
+        let root = RootView(frame: split.frame)
+        root.onDropFiles = { [weak self] in self?.openFiles($0) }
+        notes.textView.onDropFiles = root.onDropFiles
         split.autoresizingMask = [.width, .height]
         root.addSubview(split)
         window.contentView = root
@@ -68,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
             self?.windowWasClosed = true
         }
 
-        window.makeFirstResponder(notes.textView)
+        if !split.notesHidden { window.makeFirstResponder(notes.textView) }
         #if DEBUG
         if DebugHooks.simulateLoginLaunch { launchedAtLogin = true }
         #endif
@@ -78,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
         } else {
             window.makeKeyAndOrderFront(nil)
         }
+        if !filesToOpen.isEmpty { openFiles(filesToOpen) }
         HotKey.register { [weak self] in self?.toggleWindow() }
 
         #if DEBUG
@@ -116,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
     private func showWindowReadyToType() {
         let reopening = windowWasClosed
         showWindow()
+        guard !split.notesHidden else { return } // board only: keep it that way
         if reopening { notes.newNote() } else { notes.focusEditor() }
     }
 
@@ -127,13 +123,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
         if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        480
+    /// Keeps the keyboard out of a side that was just hidden.
+    private func panesChanged() {
+        if split.notesHidden {
+            window?.makeFirstResponder(nil)
+        } else if split.boardHidden {
+            notes.focusEditor()
+        }
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        splitView.bounds.width - 420 // note list + a usable editor
+    // MARK: - Files
+
+    /// Dropped on the Dock icon, or Open With in Finder.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard window != nil else { filesToOpen += urls; return }
+        openFiles(urls)
     }
+
+    /// Opens each file as a note; the files themselves are left alone.
+    private func openFiles(_ urls: [URL]) {
+        filesToOpen = []
+        showWindow()
+        var errors: [String] = []
+        for url in urls {
+            do {
+                let file = try Files.read(url)
+                split.showNotes()
+                notes.openFile(text: file.text, path: file.path)
+            } catch {
+                errors.append(error.localizedDescription)
+            }
+        }
+        guard !errors.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = errors.count == 1 ? "Couldn’t open the file" : "Couldn’t open \(errors.count) files"
+        alert.informativeText = errors.joined(separator: "\n")
+        alert.beginSheetModal(for: window)
+    }
+
+    @objc func saveToFile(_ sender: Any?) { notes.saveToFile() }
 
     // MARK: - Search (centered in the title bar; filters notes and cards as you type)
 
@@ -176,11 +204,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
         switch sel {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
             guard Search.isActive else { return false }
-            if !notes.openFirstMatch(focusList: sel == #selector(NSResponder.moveDown(_:))) { _ = board.focusFirstMatch() }
+            // A visible side comes first; a hidden one opens only if that's where the match is.
+            if split.notesHidden && board.focusFirstMatch() { return true }
+            if notes.hasMatch {
+                split.showNotes()
+                _ = notes.openFirstMatch(focusList: sel == #selector(NSResponder.moveDown(_:)))
+            } else if board.hasMatch {
+                split.showBoard()
+                _ = board.focusFirstMatch()
+            }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             setSearch("")
-            notes.focusEditor()
+            if split.notesHidden { window.makeFirstResponder(nil) } else { notes.focusEditor() }
             return true
         default:
             return false
@@ -207,6 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
             return notes.canCreateTaskFromSelection
         case #selector(archiveDoneTasks(_:)):
             return !Store.shared.columns[2].isEmpty
+        case #selector(saveToFile(_:)):
+            return !split.notesHidden && notes.canSaveToFile
         default:
             break
         }
@@ -228,16 +266,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSSplitViewDelegate, N
 
     @objc func newTask(_ sender: Any?) {
         showWindow()
+        split.showBoard()
         board.columns[0].focusAddField()
     }
 
     @objc func newNote(_ sender: Any?) {
         showWindow()
+        split.showNotes()
         notes.newNote()
     }
 
-    @objc func focusBoard(_ sender: Any?) { board.focus(column: 0) }
-    @objc func focusNotes(_ sender: Any?) { notes.focusEditor() }
+    @objc func focusBoard(_ sender: Any?) {
+        split.showBoard()
+        board.focus(column: 0)
+    }
+
+    @objc func focusNotes(_ sender: Any?) {
+        split.showNotes()
+        notes.focusEditor()
+    }
+
     @objc func biggerFont(_ sender: Any?) { notes.adjustFontSize(by: 1) }
     @objc func smallerFont(_ sender: Any?) { notes.adjustFontSize(by: -1) }
     @objc func resetFont(_ sender: Any?) { notes.adjustFontSize(by: 0) }

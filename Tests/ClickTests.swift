@@ -1,5 +1,46 @@
 import AppKit
 
+/// Drags the divider with real mouse events: to each edge, and back in from it.
+private func dragDivider(in window: NSWindow) {
+    let split = window.contentView!.subviews.compactMap { $0 as? MainSplitView }.first!
+    let width = split.bounds.width
+    func drag(from: CGFloat, to: CGFloat, then: @escaping () -> Void) {
+        let path = [(NSEvent.EventType.leftMouseDown, from), (.leftMouseDragged, (from + to) / 2), (.leftMouseDragged, to), (.leftMouseUp, to)]
+        for (type, x) in path {
+            NSApp.postEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 300), modifierFlags: [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil,
+                                               eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: then)
+    }
+    let start = split.subviews[0].frame.maxX
+    drag(from: start, to: 3) {
+        check("dragging to the left edge leaves only notes", split.boardHidden && !split.notesHidden
+              && split.subviews[1].frame.width >= width - 1, split.subviews.map(\.frame))
+        let again = MainSplitView(frame: split.frame, board: BoardView(frame: .zero), notes: NotesView(frame: .zero))
+        check("the hidden side is remembered", again.boardHidden && !again.notesHidden, again.subviews.map(\.frame))
+        drag(from: 8, to: 600) {
+            check("dragging in from the left brings the board back", !split.boardHidden
+                  && abs(split.subviews[0].frame.width - 600) < 12, split.subviews.map(\.frame))
+            drag(from: split.subviews[0].frame.maxX, to: width - 3) {
+                check("dragging to the right edge leaves only the board", split.notesHidden && !split.boardHidden
+                      && split.subviews[0].frame.width >= width - 1, split.subviews.map(\.frame))
+                check("typing can't reach the hidden notes", !(window.firstResponder is EditorTextView))
+                drag(from: width - 8, to: width - 500) {
+                    check("dragging in from the right brings the notes back", !split.notesHidden && !split.boardHidden,
+                          split.subviews.map(\.frame))
+                    split.setPosition(0, ofDividerAt: 0)
+                    (NSApp.delegate as? AppDelegate)?.newTask(nil)
+                    check("New Task shows the hidden board", !split.boardHidden && split.subviews[0].frame.width >= 480,
+                          split.subviews.map(\.frame))
+                    exit(failures == 0 ? 0 : 1)
+                }
+            }
+        }
+    }
+}
+
 /// Launches the real app (window and all) and clicks the search box through AppKit's own event routing,
 /// which handles the title bar strip specially. The window shows briefly and takes focus.
 func clickTests() {
@@ -41,7 +82,7 @@ func clickTests() {
                 check("the box sits midway between the window top and the panels",
                       abs((content - frame.maxY) - (frame.minY - (content - Theme.topInset))) < 1,
                       (content - frame.maxY, frame.minY - (content - Theme.topInset)))
-                exit(failures == 0 ? 0 : 1)
+                dragDivider(in: window)
             }
         }
     }

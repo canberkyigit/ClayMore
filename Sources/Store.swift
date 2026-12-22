@@ -30,6 +30,8 @@ struct NoteMeta: Codable {
     var title = ""
     var modified = Date()
     var pinned = false
+    /// Path of the file the note was opened from; its name is then the note's title.
+    var file: String?
 }
 
 extension NoteMeta {
@@ -39,6 +41,7 @@ extension NoteMeta {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         modified = try c.decodeIfPresent(Date.self, forKey: .modified) ?? Date()
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        file = try c.decodeIfPresent(String.self, forKey: .file)
     }
 }
 
@@ -241,6 +244,13 @@ final class Store {
         return meta
     }
 
+    /// A new note holding a file's text.
+    func createNote(text: String, file: String) -> NoteMeta {
+        let meta = NoteMeta(title: (file as NSString).lastPathComponent, file: file)
+        restoreNote(meta, text: text, at: 0)
+        return meta
+    }
+
     func togglePin(_ id: UUID) {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
         var meta = notes.remove(at: i)
@@ -254,7 +264,7 @@ final class Store {
     func saveNote(_ id: UUID, text: String, sync: Bool) -> Bool {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return false }
         var meta = notes.remove(at: i)
-        let title = Self.title(from: text)
+        let title = meta.file.map { ($0 as NSString).lastPathComponent } ?? Self.title(from: text)
         let top = topIndex(pinned: meta.pinned)
         let listChanged = i != top || meta.title != title
         meta.title = title
@@ -283,7 +293,7 @@ final class Store {
         writeNotesIndex(sync: false)
     }
 
-    /// Puts a deleted note back (undo), at its old place within its group.
+    /// Adds a note that already has text (undoing a delete, opening a file), at `index` within its group.
     func restoreNote(_ meta: NoteMeta, text: String, at index: Int) {
         let pinnedCount = topIndex(pinned: false)
         let range = meta.pinned ? 0...pinnedCount : pinnedCount...notes.count

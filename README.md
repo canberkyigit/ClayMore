@@ -51,15 +51,19 @@ To update later: `git pull && ./build.sh install`.
 - Lists continue on Return: `-item`, `- item`, `* item`, `1. item`, `- [ ] item`. Return on an empty item ends the list.
 - Links (`https://…`, `www.…`) become clickable: ⌘-click opens one, a plain click edits it like any text.
 
+**Files**
+- Drop any file on the window or the Dock icon to open it as a note, whatever its extension. Files that aren't text open as a hex dump. The original file isn't changed.
+- **⌘S** saves the open note as a file anywhere on your Mac.
+
 **Notes ↔ tasks**
 - Drag a note onto a column to turn it into a task (first line → name, the rest → description). The note is kept.
 - Select text in a note and press **⌘T** (or right-click → *Create Task*) to add it to Todo.
 - Right-click a note → *Show in Finder*: notes are plain .txt files.
 
 **Everywhere**
+- Drag the bar between the board and the notes all the way to one side to hide that side: ClayMore becomes just a notes app, or just a board. Drag in from the same window edge to bring it back. ⌘N / ⌘B and ⇧⌘N / ⌘J also bring back the side they need.
 - **⌃⌥C** brings ClayMore to the front from any app — or hides it.
 - **Search** at the top filters notes (title and text) and cards as you type. It ignores case and accents, so `isik` finds “Işık”. ↩ opens the first matching note, ↓ jumps to the results, esc clears. **⌥⌘F** jumps there.
-- **Search** at the top filters notes (title and text) and cards as you type. It ignores case and accents, so `isik` finds “Işık”. ↩ opens the first matching note, ↓ jumps to the results, esc clears. Press **⌥⌘F** to jump there.
 - Every time the window opens, the cursor is in your note, ready to type. After you close the window or quit, it opens on a fresh note; the previous one is saved in the list.
 - **ClayMore → Launch at Login** starts it hidden when your Mac starts, so even the first open of the day is instant.
 - Follows the system light/dark appearance.
@@ -74,6 +78,7 @@ To update later: `git pull && ./build.sh install`.
 | ⌘J / ⌘B | Jump to notes / board |
 | ⌘T | Create a task from the selected note text |
 | ⇧⌘A | Show archive |
+| ⌘S | Save the open note as a file |
 | ⌘F | Find in note |
 | ⌘+ / ⌘− / ⌘0 | Note text size |
 
@@ -113,4 +118,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `click`) runs in its own process; the `click` suite launches the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `files`, `click`) runs in its own process; the last two launch the full app, so its window flashes up and takes focus for a moment.

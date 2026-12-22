@@ -40,6 +40,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         editorScroll = EditorTextView.scrollableTextView()
         textView = editorScroll.documentView as! EditorTextView
         super.init(frame: frame)
+        clipsToBounds = true
 
         titleLabel.attributedStringValue = Theme.headerString("Notes")
         addSubview(titleLabel)
@@ -111,7 +112,16 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private var editorPanel: NSRect {
         let list = listPanel
         let x = list.maxX + 10
-        return NSRect(x: x, y: list.minY, width: max(0, bounds.width - x - 12), height: list.height)
+        return NSRect(x: x, y: list.minY, width: max(0, max(bounds.width, slideWidth ?? 0) - x - 12), height: list.height)
+    }
+
+    /// Least width to lay out for while the divider moves; what doesn't fit is off the right edge.
+    var slideWidth: CGFloat? {
+        didSet {
+            guard slideWidth != oldValue else { return }
+            resizeSubviews(withOldSize: bounds.size)
+            needsDisplay = true
+        }
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {

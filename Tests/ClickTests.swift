@@ -12,7 +12,7 @@ private func dragDivider(in window: NSWindow) {
                                                windowNumber: window.windowNumber, context: nil,
                                                eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: then)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: then)
     }
     let start = split.subviews[0].frame.maxX
     drag(from: start, to: 3) {
@@ -39,12 +39,24 @@ private func dragDivider(in window: NSWindow) {
                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
                     NSApp.postEvent(up, atStart: false)
                     split.mouseDown(with: up)
-                    check("a click on the line shows the board", !split.boardHidden, split.subviews.map(\.frame))
-                    split.setPosition(0, ofDividerAt: 0)
-                    (NSApp.delegate as? AppDelegate)?.newTask(nil)
-                    check("New Task shows the hidden board", !split.boardHidden && split.subviews[0].frame.width >= 480,
+                    check("a click on the line starts showing the board", !split.boardHidden && split.subviews[0].frame.width < 100,
                           split.subviews.map(\.frame))
-                    exit(failures == 0 ? 0 : 1)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        let width = split.subviews[0].frame.width
+                        check("it glides in", width > 20 && width < 760, width)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        check("it settles where it was", abs(split.subviews[0].frame.width - 780) < 12, split.subviews.map(\.frame))
+                        split.setPosition(0, ofDividerAt: 0)
+                        (NSApp.delegate as? AppDelegate)?.newTask(nil)
+                        check("New Task can be typed while the board slides in",
+                              (window.firstResponder as? NSTextView)?.isDescendant(of: split.subviews[0]) == true, window.firstResponder as Any)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            check("New Task shows the hidden board", !split.boardHidden && split.subviews[0].frame.width >= 480,
+                                  split.subviews.map(\.frame))
+                            exit(failures == 0 ? 0 : 1)
+                        }
+                    }
                 }
             }
         }

@@ -8,6 +8,7 @@ final class BoardView: FlippedView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        clipsToBounds = true
         for i in 0..<3 {
             let c = ColumnView(index: i, board: self)
             columns.append(c)
@@ -22,12 +23,16 @@ final class BoardView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Least width to lay out for while the divider moves; what doesn't fit is off the left edge.
+    var slideWidth: CGFloat? { didSet { if slideWidth != oldValue { resizeSubviews(withOldSize: bounds.size) } } }
+
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         let left: CGFloat = 12, right: CGFloat = 12, gap: CGFloat = 10, bottom: CGFloat = 12
-        let w = floor((bounds.width - left - right - 2 * gap) / 3)
+        let width = max(bounds.width, slideWidth ?? 0)
+        let w = floor((width - left - right - 2 * gap) / 3)
         let h = max(0, bounds.height - Theme.topInset - bottom)
         for (i, c) in columns.enumerated() {
-            c.frame = NSRect(x: left + CGFloat(i) * (w + gap), y: Theme.topInset, width: w, height: h)
+            c.frame = NSRect(x: bounds.width - width + left + CGFloat(i) * (w + gap), y: Theme.topInset, width: w, height: h)
         }
     }
 

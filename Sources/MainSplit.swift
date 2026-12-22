@@ -43,13 +43,12 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
 
     private func showBoth() {
         let position = lastPosition ?? floor(bounds.width * 0.55)
-        setPosition(max(Self.minBoard, min(position, bounds.width - Self.minNotes)), ofDividerAt: 0)
-        panesMayHaveChanged()
+        slide(to: max(Self.minBoard, min(position, bounds.width - Self.minNotes)), fromRest: true)
     }
 
     private func panesMayHaveChanged() {
         let now = (board: boardHidden, notes: notesHidden)
-        if !now.board && !now.notes { lastPosition = board.frame.maxX }
+        if !now.board && !now.notes && !sliding { lastPosition = board.frame.maxX }
         guard now != hiddenPanes else { return }
         hiddenPanes = now
         board.showsSeparator = !now.notes
@@ -61,11 +60,11 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     // MARK: - Delegate
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        Self.minBoard
+        sliding ? 0 : Self.minBoard
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-        bounds.width - Self.minNotes
+        sliding ? bounds.width : bounds.width - Self.minNotes
     }
 
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { true }
@@ -79,10 +78,61 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
 
     func splitViewDidResizeSubviews(_ notification: Notification) { panesMayHaveChanged() }
 
-    // MARK: - Dragging a hidden side back in
+    // MARK: - Dragging
 
-    // AppKit doesn't start a drag from a collapsed divider at the window edge, so track that one here.
-    // The grip lies on the visible side's empty margin.
+    // NSSplitView snaps a side open or shut halfway, and won't start a drag from a collapsed divider at all.
+    // So drags are tracked here: the divider follows the mouse all the way, and glides into place when let go.
+
+    /// The divider is on the move, so it may be anywhere, not just where both sides fit.
+    private var sliding = false
+    private var slideTimer: Timer?
+
+    private var dividerPosition: CGFloat { boardHidden ? 0 : notesHidden ? bounds.width : board.frame.width }
+
+    /// While it moves, a side that gets too narrow keeps this layout and slides under the window edge.
+    private func beginSliding(boardWidth: CGFloat, notesWidth: CGFloat) {
+        slideTimer?.invalidate()
+        slideTimer = nil
+        sliding = true
+        board.slideWidth = boardWidth
+        notes.slideWidth = notesWidth
+    }
+
+    private func endSliding(at position: CGFloat) {
+        slideTimer?.invalidate()
+        slideTimer = nil
+        sliding = false
+        board.slideWidth = nil
+        notes.slideWidth = nil
+        setPosition(position, ofDividerAt: 0) // hides the side for real at either end
+        panesMayHaveChanged()
+    }
+
+    /// Glides the divider to `target`, picking up speed first if it starts from rest rather than from a drag.
+    private func slide(to target: CGFloat, fromRest: Bool = false) {
+        let start = dividerPosition
+        // A side that's opening is laid out at its final width from the start: it slides in, nothing reflows.
+        beginSliding(boardWidth: max(Self.minBoard, min(target, board.slideWidth ?? target)),
+                     notesWidth: max(Self.minNotes, bounds.width - target))
+        guard abs(target - start) > 1, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            endSliding(at: target)
+            return
+        }
+        // Take the first step now, so what's being shown can already take the keyboard focus.
+        setPosition(start + (target > start ? 1 : -1), ofDividerAt: 0)
+        let began = CACurrentMediaTime(), duration = fromRest ? 0.36 : 0.28
+        let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let t = min(1, (CACurrentMediaTime() - began) / duration)
+            if t == 1 { endSliding(at: target); return }
+            let eased = fromRest ? t * t * (3 - 2 * t) : 1 - pow(1 - t, 3)
+            setPosition((start + (target - start) * eased).rounded(), ofDividerAt: 0)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        slideTimer = timer
+    }
+
+    // While a side is hidden, the grip lies on the visible side's empty margin.
     private func inEdgeGrip(_ p: NSPoint) -> Bool {
         (boardHidden && p.x >= 0 && p.x < Self.edgeGrip)
             || (notesHidden && p.x < bounds.maxX && p.x >= bounds.maxX - Self.edgeGrip)
@@ -95,19 +145,31 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
-        guard let window, inEdgeGrip(convert(event.locationInWindow, from: nil)) else { super.mouseDown(with: event); return }
-        let fromLeft = boardHidden
-        var dragged = false
+        guard let window else { return }
+        let wasHidden = boardHidden || notesHidden
+        let start = dividerPosition, mouseStart = convert(event.locationInWindow, from: nil).x
+        var position = start, dragged = false
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
-            dragged = true
-            let x = convert(next.locationInWindow, from: nil).x
-            // Same feel as hiding: the side appears once it's dragged past half its minimum width.
-            let show = fromLeft ? x > Self.minBoard / 2 : bounds.width - x > Self.minNotes / 2
-            let visible = max(Self.minBoard, min(x, bounds.width - Self.minNotes))
-            setPosition(show ? visible : (fromLeft ? 0 : bounds.width), ofDividerAt: 0)
+            if !dragged {
+                dragged = true
+                beginSliding(boardWidth: Self.minBoard, notesWidth: Self.minNotes)
+            }
+            position = max(0, min(start + convert(next.locationInWindow, from: nil).x - mouseStart, bounds.width))
+            setPosition(position, ofDividerAt: 0)
         }
-        if !dragged { showBoth() } // a plain click opens it too
-        panesMayHaveChanged()
+        guard dragged else {
+            if wasHidden { showBoth() } // a plain click opens it too
+            return
+        }
+        // Let go: a side that's less than half in goes away, otherwise it gets at least its minimum width.
+        let maxPosition = bounds.width - Self.minNotes
+        if position < Self.minBoard / 2 {
+            slide(to: 0)
+        } else if position > bounds.width - Self.minNotes / 2 {
+            slide(to: bounds.width)
+        } else {
+            slide(to: max(Self.minBoard, min(position, maxPosition)))
+        }
     }
 
     override func resetCursorRects() {

@@ -15,6 +15,8 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     private static let minNotes: CGFloat = 420 // note list + a usable editor
     /// Grab area along the window edge while a side is hidden: the panels' outer margin.
     private static let edgeGrip: CGFloat = 12
+    /// How far to either side of the visible divider it can be grabbed.
+    private static let dividerReach: CGFloat = 5
 
     var boardHidden: Bool { isSubviewCollapsed(board) }
     var notesHidden: Bool { isSubviewCollapsed(notes) }
@@ -73,7 +75,7 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
                    ofDividerAt i: Int) -> NSRect {
         if boardHidden { return NSRect(x: 0, y: 0, width: Self.edgeGrip, height: bounds.height) }
         if notesHidden { return NSRect(x: bounds.maxX - Self.edgeGrip, y: 0, width: Self.edgeGrip, height: bounds.height) }
-        return drawn.insetBy(dx: -5, dy: 0)
+        return drawn.insetBy(dx: -Self.dividerReach, dy: 0)
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) { panesMayHaveChanged() }
@@ -138,6 +140,11 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
             || (notesHidden && p.x < bounds.maxX && p.x >= bounds.maxX - Self.edgeGrip)
     }
 
+    private func onDivider(_ p: NSPoint) -> Bool {
+        if boardHidden || notesHidden { return inEdgeGrip(p) }
+        return abs(p.x - (board.frame.maxX + dividerThickness / 2)) <= Self.dividerReach + dividerThickness / 2
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         inEdgeGrip(convert(point, from: superview)) ? self : super.hitTest(point)
     }
@@ -145,7 +152,8 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
+        // Clicks on empty space in either side end up here too; only the divider itself counts.
+        guard let window, onDivider(convert(event.locationInWindow, from: nil)) else { return }
         let wasHidden = boardHidden || notesHidden
         let start = dividerPosition, mouseStart = convert(event.locationInWindow, from: nil).x
         var position = start, dragged = false

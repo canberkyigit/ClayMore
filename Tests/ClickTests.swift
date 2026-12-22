@@ -6,7 +6,7 @@ private func dragDivider(in window: NSWindow) {
     let width = split.bounds.width
     func drag(from: CGFloat, to: CGFloat, then: @escaping () -> Void) {
         let path = [(NSEvent.EventType.leftMouseDown, from), (.leftMouseDragged, (from + to) / 2), (.leftMouseDragged, to), (.leftMouseUp, to)]
-        for (type, x) in path {
+        for (type, x) in path where from != to || type != .leftMouseDragged { // no distance: a plain click
             NSApp.postEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 300), modifierFlags: [],
                                                timestamp: ProcessInfo.processInfo.systemUptime,
                                                windowNumber: window.windowNumber, context: nil,
@@ -23,10 +23,19 @@ private func dragDivider(in window: NSWindow) {
         check("a glowing line marks the hidden board", glow?.isHidden == false)
         let again = MainSplitView(frame: split.frame, board: BoardView(frame: .zero), notes: NotesView(frame: .zero))
         check("the hidden side is remembered", again.boardHidden && !again.notesHidden, again.subviews.map(\.frame))
+        // The gap between the note list and the editor: nothing there, so nothing may happen.
+        let gap = split.subviews[1].frame.minX + 12 + 176 + 5
+        drag(from: gap, to: gap) {
+        check("a click between the note list and the editor does nothing", split.boardHidden, split.subviews.map(\.frame))
+        drag(from: gap, to: gap + 400) {
+        check("nor does a drag there", split.boardHidden, split.subviews.map(\.frame))
         drag(from: 8, to: 600) {
             check("dragging in from the left brings the board back", !split.boardHidden
                   && abs(split.subviews[0].frame.width - 600) < 12, split.subviews.map(\.frame))
             check("the line goes away with the board back", glow?.isHidden == true)
+            let between = split.subviews[0].subviews[0].frame.maxX + 5, before = split.subviews[0].frame.width
+            drag(from: between, to: between + 200) {
+            check("dragging between two columns leaves the divider alone", split.subviews[0].frame.width == before, split.subviews.map(\.frame))
             drag(from: split.subviews[0].frame.maxX, to: width - 3) {
                 check("dragging to the right edge leaves only the board", split.notesHidden && !split.boardHidden
                       && split.subviews[0].frame.width >= width - 1, split.subviews.map(\.frame))
@@ -62,6 +71,9 @@ private func dragDivider(in window: NSWindow) {
                     }
                 }
             }
+            }
+        }
+        }
         }
     }
 }

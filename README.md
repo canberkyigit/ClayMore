@@ -66,7 +66,7 @@ To update later: `git pull && ./build.sh install`.
 - Right-click a note → *Show in Finder*: notes are plain .txt files.
 
 **Everywhere**
-- Drag the bar between the board and the notes all the way to one side to hide that side: ClayMore becomes just a notes app, or just a board. Drag in from the same window edge to bring it back. ⌘N / ⌘B and ⇧⌘N / ⌘J also bring back the side they need.
+- Drag the bar between the board and the notes all the way to one side to hide that side: ClayMore becomes just a notes app, or just a board. Drag in from the same window edge, or click there, to bring it back; a glowing line on the left marks a hidden board. ⌘N / ⌘B and ⇧⌘N / ⌘J also bring back the side they need.
 - **⌃⌥C** brings ClayMore to the front from any app — or hides it.
 - **Search** at the top filters notes (title and text) and cards as you type. It ignores case and accents, so `isik` finds “Işık”. ↩ opens the first matching note, ↓ jumps to the results, esc clears. **⌥⌘F** jumps there.
 - Every time the window opens, the cursor is in your note, ready to type. After you close the window or quit, it opens on a fresh note; the previous one is saved in the list.

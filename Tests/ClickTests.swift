@@ -18,11 +18,14 @@ private func dragDivider(in window: NSWindow) {
     drag(from: start, to: 3) {
         check("dragging to the left edge leaves only notes", split.boardHidden && !split.notesHidden
               && split.subviews[1].frame.width >= width - 1, split.subviews.map(\.frame))
+        let glow = split.subviews[1].subviews.compactMap { $0 as? BoardGlow }.first
+        check("a glowing line marks the hidden board", glow?.isHidden == false)
         let again = MainSplitView(frame: split.frame, board: BoardView(frame: .zero), notes: NotesView(frame: .zero))
         check("the hidden side is remembered", again.boardHidden && !again.notesHidden, again.subviews.map(\.frame))
         drag(from: 8, to: 600) {
             check("dragging in from the left brings the board back", !split.boardHidden
                   && abs(split.subviews[0].frame.width - 600) < 12, split.subviews.map(\.frame))
+            check("the line goes away with the board back", glow?.isHidden == true)
             drag(from: split.subviews[0].frame.maxX, to: width - 3) {
                 check("dragging to the right edge leaves only the board", split.notesHidden && !split.boardHidden
                       && split.subviews[0].frame.width >= width - 1, split.subviews.map(\.frame))
@@ -30,6 +33,13 @@ private func dragDivider(in window: NSWindow) {
                 drag(from: width - 8, to: width - 500) {
                     check("dragging in from the right brings the notes back", !split.notesHidden && !split.boardHidden,
                           split.subviews.map(\.frame))
+                    split.setPosition(0, ofDividerAt: 0)
+                    let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: 6, y: 300), modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    NSApp.postEvent(up, atStart: false)
+                    split.mouseDown(with: up)
+                    check("a click on the line shows the board", !split.boardHidden, split.subviews.map(\.frame))
                     split.setPosition(0, ofDividerAt: 0)
                     (NSApp.delegate as? AppDelegate)?.newTask(nil)
                     check("New Task shows the hidden board", !split.boardHidden && split.subviews[0].frame.width >= 480,

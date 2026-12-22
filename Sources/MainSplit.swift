@@ -53,6 +53,7 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
         guard now != hiddenPanes else { return }
         hiddenPanes = now
         board.showsSeparator = !now.notes
+        notes.showsBoardGlow = now.board
         window?.invalidateCursorRects(for: self)
         onPanesChanged?()
     }
@@ -96,13 +97,16 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     override func mouseDown(with event: NSEvent) {
         guard let window, inEdgeGrip(convert(event.locationInWindow, from: nil)) else { super.mouseDown(with: event); return }
         let fromLeft = boardHidden
+        var dragged = false
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            dragged = true
             let x = convert(next.locationInWindow, from: nil).x
             // Same feel as hiding: the side appears once it's dragged past half its minimum width.
             let show = fromLeft ? x > Self.minBoard / 2 : bounds.width - x > Self.minNotes / 2
             let visible = max(Self.minBoard, min(x, bounds.width - Self.minNotes))
             setPosition(show ? visible : (fromLeft ? 0 : bounds.width), ofDividerAt: 0)
         }
+        if !dragged { showBoth() } // a plain click opens it too
         panesMayHaveChanged()
     }
 
@@ -112,4 +116,53 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
         addCursorRect(NSRect(x: boardHidden ? 0 : bounds.maxX - Self.edgeGrip, y: 0, width: Self.edgeGrip, height: bounds.height),
                       cursor: .resizeLeftRight)
     }
+}
+
+/// Glowing line in the margin left of the notes while the board is hidden: the board is there, pull it out.
+/// Clicks and drags on it go to `MainSplitView`.
+final class BoardGlow: NSView {
+    private let line = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(line)
+        line.cornerRadius = 1.5
+        line.locations = [0, 0.15, 0.85, 1] // fades out at both ends
+        line.shadowOffset = .zero
+        line.shadowRadius = 5
+        line.shadowOpacity = 1
+        setBright(false)
+        toolTip = "Show the board"
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    // Also called when the appearance or the accent color changes.
+    override func updateLayer() {
+        let color = NSColor.controlAccentColor
+        line.colors = [0, 1, 1, 0].map { color.withAlphaComponent($0).cgColor }
+        line.shadowColor = color.cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        line.frame = NSRect(x: 5, y: 0, width: 3, height: bounds.height)
+        CATransaction.commit()
+    }
+
+    private func setBright(_ bright: Bool) { line.opacity = bright ? 1 : 0.8 }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { setBright(true) }
+    override func mouseExited(with event: NSEvent) { setBright(false) }
 }

@@ -9,6 +9,9 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private let listScroll = NSScrollView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addButton = NSButton()
+    private let boardGlow = BoardGlow()
+    /// On while the board is hidden.
+    var showsBoardGlow = false { didSet { boardGlow.isHidden = !showsBoardGlow } }
     /// Called with the selected text when the user turns it into a task.
     var onCreateTask: ((String) -> Void)?
     /// Called before a new note is shown, so an active search doesn't hide it.
@@ -82,6 +85,8 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         editorScroll.layer?.cornerRadius = 12
         editorScroll.layer?.masksToBounds = true
         addSubview(editorScroll)
+        boardGlow.isHidden = true
+        addSubview(boardGlow)
 
         resizeSubviews(withOldSize: .zero)
 
@@ -116,6 +121,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         let listTop = list.minY + 38
         listScroll.frame = NSRect(x: list.minX, y: listTop, width: list.width, height: max(0, list.maxY - listTop - 6))
         editorScroll.frame = editorPanel
+        boardGlow.frame = NSRect(x: 0, y: list.minY, width: list.minX, height: list.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {

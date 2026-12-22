@@ -50,12 +50,19 @@ struct ArchivedTask: Codable {
     var archived = Date()
 }
 
+/// A deleted note. Its text stays in notes/<id>.txt until it's deleted from the archive too.
+struct ArchivedNote: Codable {
+    var note: NoteMeta
+    var deleted = Date()
+}
+
 /// Everything lives in memory; disk writes are debounced and happen off the main thread.
 final class Store {
     static let shared = Store()
     static let columnTitles = ["Todo", "In Progress", "Done"]
 
     static let archiveDidChange = Notification.Name("ClayMoreArchiveDidChange")
+    static let noteArchiveDidChange = Notification.Name("ClayMoreNoteArchiveDidChange")
 
     private(set) var columns: [[TaskItem]] = [[], [], []]
     /// Pinned notes first, then the rest; each group most recently modified first.
@@ -67,8 +74,10 @@ final class Store {
     private let imagesDir: URL
     private let notesIndexURL: URL
     private let archiveURL: URL
+    private let archivedNotesURL: URL
     /// Loaded on first use, so the archive never costs launch time.
     private var archiveCache: [ArchivedTask]?
+    private var archivedNotesCache: [ArchivedNote]?
     private let io = DispatchQueue(label: "claymore.io", qos: .utility)
     private var pendingBoardSave: DispatchWorkItem?
     /// The index differs from disk only in modification dates; written on the next flush.
@@ -92,6 +101,7 @@ final class Store {
         imagesDir = notesDir.appendingPathComponent("images", isDirectory: true)
         notesIndexURL = dir.appendingPathComponent("notes.json")
         archiveURL = dir.appendingPathComponent("archive.json")
+        archivedNotesURL = dir.appendingPathComponent("archived-notes.json")
         try? fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
 
         if let data = try? Data(contentsOf: boardURL) {
@@ -132,8 +142,10 @@ final class Store {
     private func rebuildNotesIndex() {
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(at: notesDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let archived = Set(archivedNotes.map(\.note.id))
         notes = files.compactMap { url -> NoteMeta? in
-            guard url.pathExtension == "txt", let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { return nil }
+            guard url.pathExtension == "txt", let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+                  !archived.contains(id) else { return nil }
             let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
             return NoteMeta(id: id, title: Self.title(from: noteText(id)), modified: modified)
         }.sorted { $0.modified > $1.modified }
@@ -282,7 +294,7 @@ final class Store {
     /// A new note holding a file's text.
     func createNote(text: String, file: String) -> NoteMeta {
         let meta = NoteMeta(title: (file as NSString).lastPathComponent, file: file)
-        restoreNote(meta, text: text, at: 0)
+        addNote(meta, text: text, at: 0)
         return meta
     }
 
@@ -320,6 +332,7 @@ final class Store {
         if notesIndexDirty { writeNotesIndex(sync: true) }
     }
 
+    /// Removes a note for good. Notes with something in them go through `archiveNote` first.
     func deleteNote(_ id: UUID) {
         notes.removeAll { $0.id == id }
         searchTexts?[id] = nil
@@ -328,17 +341,21 @@ final class Store {
         writeNotesIndex(sync: false)
     }
 
-    /// Adds a note that already has text (undoing a delete, opening a file), at `index` within its group.
-    func restoreNote(_ meta: NoteMeta, text: String, at index: Int) {
-        let pinnedCount = topIndex(pinned: false)
-        let range = meta.pinned ? 0...pinnedCount : pinnedCount...notes.count
-        notes.insert(meta, at: min(max(index, range.lowerBound), range.upperBound))
+    /// Adds a note that already has text, at `index` within its group.
+    func addNote(_ meta: NoteMeta, text: String, at index: Int) {
+        insertNote(meta, at: index)
         if searchTexts != nil { searchTexts?[meta.id] = Search.fold(Images.strip(text)) }
         let data = Data(text.utf8)
         let url = noteURL(meta.id)
         // Sync: the note is reopened right away and read back from this file.
         run(sync: true) { _ = try? data.write(to: url, options: .atomic) }
         writeNotesIndex(sync: false)
+    }
+
+    private func insertNote(_ meta: NoteMeta, at index: Int) {
+        let pinnedCount = topIndex(pinned: false)
+        let range = meta.pinned ? 0...pinnedCount : pinnedCount...notes.count
+        notes.insert(meta, at: min(max(index, range.lowerBound), range.upperBound))
     }
 
     private func writeNotesIndex(sync: Bool) {
@@ -439,5 +456,71 @@ final class Store {
         var items = archive
         items.remove(at: index)
         setArchive(items)
+    }
+
+    func deleteAllArchivedTasks() { setArchive([]) }
+
+    // MARK: - Archived notes
+
+    /// Most recently deleted first.
+    var archivedNotes: [ArchivedNote] {
+        if let cached = archivedNotesCache { return cached }
+        var loaded: [ArchivedNote] = []
+        if let data = try? Data(contentsOf: archivedNotesURL) {
+            if let saved = try? JSONDecoder().decode([ArchivedNote].self, from: data) {
+                loaded = saved
+            } else {
+                backUpUnreadable(archivedNotesURL)
+            }
+        }
+        archivedNotesCache = loaded
+        return loaded
+    }
+
+    private func setArchivedNotes(_ items: [ArchivedNote]) {
+        archivedNotesCache = items
+        if let data = try? JSONEncoder().encode(items) {
+            let url = archivedNotesURL
+            run(sync: false) { _ = try? data.write(to: url, options: .atomic) }
+        }
+    }
+
+    /// Moves a deleted note to the archive, with its latest text.
+    func archiveNote(_ id: UUID, text: String) {
+        guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
+        var meta = notes.remove(at: i)
+        if meta.file == nil { meta.title = Self.title(from: text) }
+        if searchTexts != nil { searchTexts?[id] = Search.fold(Images.strip(text)) }
+        let data = Data(text.utf8)
+        let url = noteURL(id)
+        run(sync: true) { _ = try? data.write(to: url, options: .atomic) }
+        // Into one list before out of the other: a crash in between can't lose the note.
+        setArchivedNotes([ArchivedNote(note: meta)] + archivedNotes)
+        writeNotesIndex(sync: false)
+        NotificationCenter.default.post(name: Self.noteArchiveDidChange, object: nil)
+    }
+
+    /// Puts an archived note back, at `index` within its group. False if it's no longer in the archive.
+    @discardableResult
+    func restoreArchivedNote(_ id: UUID, at index: Int) -> Bool {
+        var items = archivedNotes
+        guard let i = items.firstIndex(where: { $0.note.id == id }) else { return false }
+        insertNote(items.remove(at: i).note, at: index)
+        writeNotesIndex(sync: false)
+        setArchivedNotes(items)
+        NotificationCenter.default.post(name: Self.noteArchiveDidChange, object: nil)
+        return true
+    }
+
+    /// Deletes archived notes for good. Their images go at a later launch, unless other notes use them.
+    func deleteArchivedNotes(_ ids: [UUID]) {
+        let ids = Set(ids).intersection(archivedNotes.map(\.note.id)) // never a note that's been restored meanwhile
+        setArchivedNotes(archivedNotes.filter { !ids.contains($0.note.id) })
+        for id in ids {
+            searchTexts?[id] = nil
+            let url = noteURL(id)
+            io.async { _ = try? FileManager.default.removeItem(at: url) }
+        }
+        NotificationCenter.default.post(name: Self.noteArchiveDidChange, object: nil)
     }
 }

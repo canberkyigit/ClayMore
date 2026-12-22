@@ -13,6 +13,7 @@ let suites: [String: (sampleData: Bool, run: () -> Void)] = [
     "ux": (true, uxTests),
     "files": (true, fileTests),
     "images": (true, imageTests),
+    "archive": (true, archiveTests),
     "click": (true, clickTests),
 ]
 let name = CommandLine.arguments.dropFirst().first ?? ""

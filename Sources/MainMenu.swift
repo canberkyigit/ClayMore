@@ -68,7 +68,7 @@ enum MainMenu {
         ])
 
         submenu("Archive", [
-            item("Show Archive", #selector(AppDelegate.showArchive(_:)), "a", [.command, .shift]),
+            item("Show Archive", #selector(AppDelegate.toggleArchive(_:)), "a", [.command, .shift]),
             item("Archive Done Tasks", #selector(AppDelegate.archiveDoneTasks(_:))),
         ])
 

@@ -205,7 +205,7 @@ final class EditorTextView: NSTextView {
     /// Shows the handle on the image under the mouse, or hides it.
     func updateResizeHandle(at point: NSPoint?) {
         // Most notes have no images: don't look anything up on every mouse move.
-        guard handleIndex != nil || string.contains("\u{FFFC}") else { return }
+        guard isEditable, handleIndex != nil || string.contains("\u{FFFC}") else { return }
         handleIndex = point.flatMap { imageIndex(at: $0, margin: ResizeHandle.size / 2) }
         guard let index = handleIndex, let frame = imageFrame(at: index) else {
             handleIndex = nil
@@ -354,10 +354,12 @@ final class EditorTextView: NSTextView {
 
     // Text dragged within the editor or from other apps is left to NSTextView.
     private func takes(_ info: NSDraggingInfo) -> Bool {
-        info.draggingSource as AnyObject? !== self && Files.canReceive(info.draggingPasteboard)
+        isEditable && info.draggingSource as AnyObject? !== self && Files.canReceive(info.draggingPasteboard)
     }
 
-    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { super.acceptableDragTypes + Files.dragTypes }
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        isEditable ? super.acceptableDragTypes + Files.dragTypes : []
+    }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         takes(sender) ? .copy : super.draggingEntered(sender)

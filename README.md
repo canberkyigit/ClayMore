@@ -41,12 +41,12 @@ To update later: `git pull && ./build.sh install`.
 **Board**
 - Three columns: Todo, In Progress, Done. Drag cards between them.
 - Each task has a name, an optional description, and a priority (shown as a colored stripe).
-- Archive finished work: right-click the Done column → *Archive All Done Tasks*. Find it again under **Archive → Show Archive**, where you can restore or delete tasks.
+- Archive finished work: right-click the Done column → *Archive All Done Tasks*. It's in the archive's *Tasks* tab.
 
 **Notes**
 - A list of notes next to a plain-text editor. A note's first line is its title.
 - Autosaves as you type. A new note joins the list once it has a title; empty notes disappear when you leave them.
-- Deleting a note (⌫ in the list, or right-click) asks nothing; ⌘Z brings it back.
+- Deleting a note (⌫ in the list, or right-click) asks nothing: it moves to the archive, and ⌘Z brings it back.
 - Pin notes to the top of the list (right-click → *Pin to Top*).
 - Lists continue on Return: `-item`, `- item`, `* item`, `1. item`, `- [ ] item`. Return on an empty item ends the list.
 - Links (`https://…`, `www.…`) become clickable: ⌘-click opens one, a plain click edits it like any text.
@@ -59,6 +59,10 @@ To update later: `git pull && ./build.sh install`.
 **Files**
 - Drop any other file on the window or the Dock icon to open it as a note, whatever its extension. Files that aren't text open as a hex dump. The original file isn't changed.
 - **⌘S** saves the open note as a file anywhere on your Mac. Its images go in an `images` folder next to it.
+
+**Archive**
+- The button at the top right opens the archive: deleted notes and archived tasks, with a preview. *Restore* puts one back; *Delete* there is permanent.
+- The search box searches the archive while it's open. Esc closes it.
 
 **Notes ↔ tasks**
 - Drag a note onto a column to turn it into a task (first line → name, the rest → description). The note is kept.
@@ -82,7 +86,7 @@ To update later: `git pull && ./build.sh install`.
 | ⇧⌘N | New note |
 | ⌘J / ⌘B | Jump to notes / board |
 | ⌘T | Create a task from the selected note text |
-| ⇧⌘A | Show archive |
+| ⇧⌘A | Open / close the archive |
 | ⇧⌘I | Insert an image |
 | ⌘S | Save the open note as a file |
 | ⌘F | Find in note |
@@ -110,6 +114,7 @@ Everything lives in `~/Library/Application Support/ClayMore/`:
 | `notes/*.txt` | One plain-text file per note |
 | `notes/images/` | Images in notes |
 | `archive.json` | Archived tasks |
+| `archived-notes.json` | Which notes are deleted (their text stays in `notes/`) |
 
 Notes are ordinary `.txt` files, so you can open them with any editor. Time Machine backs this folder up like the rest of your home folder.
 
@@ -125,4 +130,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `files`, `images`, `click`) runs in its own process; the last three launch the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `files`, `images`, `archive`, `click`) runs in its own process; the last four launch the full app, so its window flashes up and takes focus for a moment.

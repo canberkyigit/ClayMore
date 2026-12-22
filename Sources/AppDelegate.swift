@@ -11,7 +11,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private let searchBox = SearchBox()
     private var launchedAtLogin = false
     private var windowWasClosed = false
-    private lazy var archiveWindow = ArchiveWindowController()
+    private let archiveButton = ArchiveButton()
+    /// Built when first opened.
+    private lazy var archiveView: ArchiveView = {
+        let view = ArchiveView(frame: split.frame)
+        view.autoresizingMask = [.width, .height]
+        view.onClose = { [weak self] in self?.closeArchive() }
+        view.onNoteRestored = { [weak self] in self?.notes.reloadList() }
+        return view
+    }()
+    private var archiveOpen: Bool { archiveButton.isOpen }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Login items are launched with keyAEPropData = keyAELaunchedAsLogInItem ('prdt' = 'lgit').
@@ -112,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func showWindowReadyToType() {
         let reopening = windowWasClosed
         showWindow()
+        if reopening { closeArchive() }
+        guard !archiveOpen else { return }
         guard !split.notesHidden else { return } // board only: keep it that way
         if reopening { notes.newNote() } else { notes.focusEditor() }
     }
@@ -146,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func openFiles(_ urls: [URL], at index: Int? = nil) {
         filesToOpen = []
         showWindow()
+        closeArchive()
         var errors: [String] = []
         var images: [String] = []
         for url in urls where Images.isImage(url) {
@@ -174,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func saveToFile(_ sender: Any?) { notes.saveToFile() }
 
     @objc func insertImage(_ sender: Any?) {
+        closeArchive()
         split.showNotes()
         notes.chooseImages()
     }
@@ -193,6 +206,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         searchBox.frame = NSRect(x: floor((root.bounds.width - width) / 2), y: floor(midY - height / 2), width: width, height: height)
         searchBox.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         root.addSubview(searchBox)
+
+        archiveButton.target = self
+        archiveButton.action = #selector(toggleArchive(_:))
+        archiveButton.frame = NSRect(x: root.bounds.width - 12 - 34, y: searchBox.frame.minY, width: 34, height: height)
+        archiveButton.autoresizingMask = [.minXMargin, .minYMargin]
+        root.addSubview(archiveButton)
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -207,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard wasActive || Search.isActive else { return }
         board.applySearch()
         notes.applySearch()
+        if archiveOpen { archiveView.applySearch() }
     }
 
     @objc func focusSearch(_ sender: Any?) {
@@ -218,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         switch sel {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
+            if archiveOpen { window.makeFirstResponder(archiveView.list); return true }
             guard Search.isActive else { return false }
             // A visible side comes first; a hidden one opens only if that's where the match is.
             if split.notesHidden && board.focusFirstMatch() { return true }
@@ -231,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             setSearch("")
+            if archiveOpen { window.makeFirstResponder(archiveView.list); return true }
             if split.notesHidden { window.makeFirstResponder(nil) } else { notes.focusEditor() }
             return true
         default:
@@ -259,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case #selector(archiveDoneTasks(_:)):
             return !Store.shared.columns[2].isEmpty
         case #selector(saveToFile(_:)):
-            return !split.notesHidden && notes.canSaveToFile
+            return !archiveOpen && !split.notesHidden && notes.canSaveToFile
         default:
             break
         }
@@ -268,9 +290,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // MARK: - Archive & selection → task
 
-    @objc func showArchive(_ sender: Any?) {
-        archiveWindow.reload()
-        archiveWindow.showWindow(nil)
+    @objc func toggleArchive(_ sender: Any?) {
+        if archiveOpen && window.isVisible { closeArchive() } else { openArchive() }
+    }
+
+    private func openArchive() {
+        showWindow()
+        guard !archiveOpen else { return }
+        flush() // so it shows notes as they are now
+        archiveButton.isOpen = true
+        archiveView.frame = split.frame
+        window.contentView?.addSubview(archiveView, positioned: .above, relativeTo: split)
+        archiveView.show(.notes)
+        window.makeFirstResponder(archiveView.list)
+        fadeArchive(to: 1) { [weak self] in
+            // Out of the way entirely, or its cursors and tooltips would show through.
+            if self?.archiveOpen == true { self?.split.isHidden = true }
+        }
+    }
+
+    private func closeArchive(focusNote: Bool = true) {
+        guard archiveOpen else { return }
+        archiveButton.isOpen = false
+        split.isHidden = false
+        if focusNote && !split.notesHidden { notes.focusEditor() } else { window.makeFirstResponder(nil) }
+        fadeArchive(to: 0) { [weak self] in
+            if self?.archiveOpen == false { self?.archiveView.removeFromSuperview() }
+        }
+    }
+
+    private func fadeArchive(to alpha: CGFloat, then: @escaping () -> Void) {
+        if alpha == 1 { archiveView.alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+            archiveView.animator().alphaValue = alpha
+        }, completionHandler: then)
     }
 
     @objc func archiveDoneTasks(_ sender: Any?) { board.archiveDone() }
@@ -281,22 +335,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     @objc func newTask(_ sender: Any?) {
         showWindow()
+        closeArchive()
         split.showBoard()
         board.columns[0].focusAddField()
     }
 
     @objc func newNote(_ sender: Any?) {
         showWindow()
+        closeArchive()
         split.showNotes()
         notes.newNote()
     }
 
     @objc func focusBoard(_ sender: Any?) {
+        closeArchive()
         split.showBoard()
         board.focus(column: 0)
     }
 
     @objc func focusNotes(_ sender: Any?) {
+        closeArchive()
         split.showNotes()
         notes.focusEditor()
     }

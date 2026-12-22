@@ -144,7 +144,10 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     // MARK: - Switching notes
 
-    private var baseAttributes: [NSAttributedString.Key: Any] {
+    private var baseAttributes: [NSAttributedString.Key: Any] { Self.textAttributes }
+
+    /// How note text looks, here and in the archive.
+    static var textAttributes: [NSAttributedString.Key: Any] {
         [.font: Self.font(size: Self.storedFontSize), .paragraphStyle: Self.paragraph, .foregroundColor: NSColor.labelColor]
     }
 
@@ -260,7 +263,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     @objc private func addClicked() { newNote() }
 
-    private func reloadList() {
+    func reloadList() {
         syncingSelection = true
         list.reloadData() // also unhides every row
         if let row = notes.firstIndex(where: { $0.id == currentID }) {
@@ -324,25 +327,24 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         if list.selectedRow >= 0 { delete(notes[list.selectedRow].id) }
     }
 
-    /// Deletes right away, no confirmation: ⌘Z brings the note back where it was.
+    /// Moves the note to the archive right away, no confirmation: ⌘Z brings it back where it was.
     private func delete(_ id: UUID) {
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
-        let meta = notes[index]
         let text = latestText(of: id)
+        let blank = !text.contains { !$0.isWhitespace } // nothing worth keeping
         let wasCurrent = id == currentID
         if wasCurrent {
             pendingSave?.cancel()
             pendingSave = nil
         }
-        Store.shared.deleteNote(id)
+        if blank { Store.shared.deleteNote(id) } else { Store.shared.archiveNote(id, text: text) }
         selections[id] = nil
         if wasCurrent { showNote((notes.first ?? Store.shared.createNote()).id) }
         reloadList()
 
-        guard text.contains(where: { !$0.isWhitespace }) else { return } // nothing worth restoring
+        guard !blank else { return }
         undoManager?.registerUndo(withTarget: self) { view in
-            Store.shared.restoreNote(meta, text: text, at: index)
-            view.open(meta.id)
+            if Store.shared.restoreArchivedNote(id, at: index) { view.open(id) }
         }
         undoManager?.setActionName("Delete Note")
     }

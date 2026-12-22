@@ -54,61 +54,225 @@ enum Files {
         return (name.isEmpty ? "Untitled" : name) + ".txt"
     }
 
+    /// Writes the text, and any images it refers to in an "images" folder next to it, so the references work there too.
     static func write(_ text: String, to url: URL) throws {
         try Data(text.utf8).write(to: url, options: .atomic)
+        let names = Images.names(in: text)
+        guard !names.isEmpty else { return }
+        let fm = FileManager.default
+        let folder = url.deletingLastPathComponent().appendingPathComponent("images", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in names {
+            let copy = folder.appendingPathComponent(name)
+            if !fm.fileExists(atPath: copy.path) { try fm.copyItem(at: Store.shared.imageURL(name), to: copy) }
+        }
     }
 
-    static func dropped(_ info: NSDraggingInfo) -> [URL] {
-        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    /// Drags the window takes: files, and images from other apps (a screenshot's thumbnail, a picture in a browser).
+    static let dragTypes: [NSPasteboard.PasteboardType] =
+        [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
+
+    static func canReceive(_ pb: NSPasteboard) -> Bool { pb.availableType(from: dragTypes) != nil }
+
+    /// Hands over what was dropped as files. Images and promised files exist only until `done` returns.
+    static func receive(_ pb: NSPasteboard, done: @escaping ([URL]) -> Void) -> Bool {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            done(urls)
+            return true
+        }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("ClayMore-\(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)) != nil else { return false }
+        if let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !promises.isEmpty {
+            var left = promises.reduce(0) { $0 + max(1, $1.fileTypes.count) }
+            for promise in promises {
+                promise.receivePromisedFiles(atDestination: temp, options: [:], operationQueue: .main) { url, error in
+                    if error == nil { done([url]) } else { NSSound.beep() }
+                    left -= 1
+                    if left == 0 { try? FileManager.default.removeItem(at: temp) }
+                }
+            }
+            return true
+        }
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let url = temp.appendingPathComponent("image.png")
+        guard let png = Images.pngData(on: pb), (try? png.write(to: url)) != nil else { return false }
+        done([url])
+        return true
     }
 }
 
-/// The window's content view: files dropped anywhere on it open as notes.
+/// The window's content view: files dropped anywhere on it open as notes; images go into the open note.
 final class RootView: NSView {
-    var onDropFiles: (([URL]) -> Void)?
+    var onDropFiles: (([URL], Int?) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(Files.dragTypes)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { Files.dropped(sender).isEmpty ? [] : .copy }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Files.canReceive(sender.draggingPasteboard) ? .copy : []
+    }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = Files.dropped(sender)
-        guard !urls.isEmpty else { return false }
-        onDropFiles?(urls)
-        return true
+        Files.receive(sender.draggingPasteboard) { [weak self] in self?.onDropFiles?($0, nil) }
     }
 }
 
-/// The note editor. A plain NSTextView would insert a dropped file's path; this opens the file.
+/// The note editor: plain text, plus images on lines of their own.
 final class EditorTextView: NSTextView {
-    var onDropFiles: (([URL]) -> Void)?
+    /// Dropped files, and the character they were dropped at.
+    var onDropFiles: (([URL], Int?) -> Void)?
+    var baseAttributes: [NSAttributedString.Key: Any] = [:]
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Files.dropped(sender).isEmpty ? super.draggingEntered(sender) : .copy
+    /// The note's text as it's saved.
+    var plainText: String { Images.text(of: textStorage!) }
+
+    func plainText(in range: NSRange) -> String { Images.text(of: textStorage!.attributedSubstring(from: range)) }
+
+    // MARK: Images
+
+    /// Puts images below the line at `index` (or the cursor), on that line if it's blank. The cursor ends up after them.
+    func insertImages(_ names: [String], at index: Int? = nil) {
+        let images = names.compactMap(NoteImage.init(name:))
+        guard !images.isEmpty else { return }
+        let text = string as NSString
+        let at = min(index ?? NSMaxRange(selectedRange()), text.length)
+        var start = 0, end = 0
+        text.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: at, length: 0))
+        let blank = text.substring(with: NSRange(location: start, length: end - start)).allSatisfy(\.isWhitespace)
+        let newline = NSAttributedString(string: "\n", attributes: baseAttributes)
+        let new = NSMutableAttributedString()
+        for (i, image) in images.enumerated() {
+            if i > 0 || !blank { new.append(newline) }
+            new.append(image.string(baseAttributes))
+        }
+        let atEnd = end == text.length
+        if atEnd { new.append(newline) }
+        let range = blank ? NSRange(location: start, length: end - start) : NSRange(location: end, length: 0)
+        breakUndoCoalescing()
+        replace(range, with: new)
+        setSelectedRange(NSRange(location: range.location + new.length + (atEnd ? 0 : 1), length: 0))
+        typingAttributes = baseAttributes
+        scrollRangeToVisible(selectedRange())
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Files.dropped(sender).isEmpty ? super.draggingUpdated(sender) : .copy
+    private func replace(_ range: NSRange, with new: NSAttributedString) {
+        guard shouldChangeText(in: range, replacementString: new.string) else { return }
+        textStorage?.replaceCharacters(in: range, with: new)
+        didChangeText()
     }
 
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        Files.dropped(sender).isEmpty ? super.prepareForDragOperation(sender) : true
+    private func image(at event: NSEvent) -> NoteImage? {
+        guard let storage = textStorage, storage.length > 0 else { return nil }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        // A click on the right half counts as after the image.
+        return [index, index - 1].lazy.filter { $0 >= 0 && $0 < storage.length }
+            .compactMap { storage.attribute(.attachment, at: $0, effectiveRange: nil) as? NoteImage }.first
     }
 
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = Files.dropped(sender)
-        guard !urls.isEmpty else { return super.performDragOperation(sender) }
-        onDropFiles?(urls)
+    /// Double-clicking an image opens it full size.
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2, let image = image(at: event) {
+            NSWorkspace.shared.open(Store.shared.imageURL(image.name))
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    // MARK: Pasteboard
+
+    override func paste(_ sender: Any?) {
+        if !pasteImages(from: .general) { super.paste(sender) }
+    }
+
+    /// Image files copied in Finder, or an image with no text next to it (apps like Excel offer both).
+    func pasteImages(from pb: NSPasteboard) -> Bool {
+        let files = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard files.isEmpty ? canPasteImage(from: pb) : files.allSatisfy(Images.isImage) else { return false }
+        return Files.receive(pb) { [weak self] in self?.onDropFiles?($0, nil) }
+    }
+
+    private func canPasteImage(from pb: NSPasteboard) -> Bool {
+        pb.availableType(from: [.png, .tiff]) != nil && pb.availableType(from: [.string]) == nil
+    }
+
+    // A plain-text view would disable Paste when there's only an image to paste.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), canPasteImage(from: .general) { return isEditable }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    // Copied or dragged text carries its images as references, which turn back into images here.
+    override func writeSelection(to pb: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        let text = plainText(in: selectedRange())
+        guard type == .string, !Images.names(in: text).isEmpty else { return super.writeSelection(to: pb, type: type) }
+        return pb.setString(text, forType: .string)
+    }
+
+    override func readSelection(from pb: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == .string, let text = pb.string(forType: .string), !Images.names(in: text).isEmpty else {
+            return super.readSelection(from: pb, type: type)
+        }
+        let range = rangeForUserTextChange
+        guard range.location != NSNotFound else { return false }
+        let new = Images.render(text, baseAttributes)
+        breakUndoCoalescing()
+        replace(range, with: new)
+        setSelectedRange(NSRange(location: range.location + new.length, length: 0))
         return true
     }
 
+    /// A lone image is copied as an image, so it can be pasted into other apps.
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        guard range.length == 1, let image = textStorage?.attribute(.attachment, at: range.location, effectiveRange: nil) as? NoteImage,
+              let tiff = image.image?.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+            super.copy(sender)
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(png, forType: .png)
+    }
+
+    override func cut(_ sender: Any?) {
+        guard selectedRange().length > 0 else { return }
+        copy(sender)
+        insertText("", replacementRange: selectedRange())
+    }
+
+    // MARK: Drops
+
+    // Text dragged within the editor or from other apps is left to NSTextView.
+    private func takes(_ info: NSDraggingInfo) -> Bool {
+        info.draggingSource as AnyObject? !== self && Files.canReceive(info.draggingPasteboard)
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { super.acceptableDragTypes + Files.dragTypes }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        takes(sender) ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        takes(sender) ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        takes(sender) ? true : super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard takes(sender) else { return super.performDragOperation(sender) }
+        let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+        return Files.receive(sender.draggingPasteboard) { [weak self] in self?.onDropFiles?($0, index) }
+    }
+
     override func concludeDragOperation(_ sender: NSDraggingInfo?) {
-        if let sender, !Files.dropped(sender).isEmpty { return }
+        if let sender, takes(sender) { return }
         super.concludeDragOperation(sender)
     }
 }

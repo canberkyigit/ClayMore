@@ -35,6 +35,8 @@ enum MainMenu {
         ])
 
         submenu("File", [
+            item("Insert Image…", #selector(AppDelegate.insertImage(_:)), "i", [.command, .shift]),
+            .separator(),
             item("Save As…", #selector(AppDelegate.saveToFile(_:)), "s"),
         ])
 

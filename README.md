@@ -51,9 +51,14 @@ To update later: `git pull && ./build.sh install`.
 - Lists continue on Return: `-item`, `- item`, `* item`, `1. item`, `- [ ] item`. Return on an empty item ends the list.
 - Links (`https://…`, `www.…`) become clickable: ⌘-click opens one, a plain click edits it like any text.
 
+**Images in notes**
+- Paste a copied image or screenshot with **⌘V**, drop one on the line you want, or right-click a line → *Insert Image…* (**⇧⌘I**). It goes below that line.
+- Large images are scaled down to fit; double-click one to open it full size.
+- The note stays plain text: images are kept in `notes/images/`, and the text refers to them as `![](images/….png)`.
+
 **Files**
-- Drop any file on the window or the Dock icon to open it as a note, whatever its extension. Files that aren't text open as a hex dump. The original file isn't changed.
-- **⌘S** saves the open note as a file anywhere on your Mac.
+- Drop any other file on the window or the Dock icon to open it as a note, whatever its extension. Files that aren't text open as a hex dump. The original file isn't changed.
+- **⌘S** saves the open note as a file anywhere on your Mac. Its images go in an `images` folder next to it.
 
 **Notes ↔ tasks**
 - Drag a note onto a column to turn it into a task (first line → name, the rest → description). The note is kept.
@@ -78,6 +83,7 @@ To update later: `git pull && ./build.sh install`.
 | ⌘J / ⌘B | Jump to notes / board |
 | ⌘T | Create a task from the selected note text |
 | ⇧⌘A | Show archive |
+| ⇧⌘I | Insert an image |
 | ⌘S | Save the open note as a file |
 | ⌘F | Find in note |
 | ⌘+ / ⌘− / ⌘0 | Note text size |
@@ -102,6 +108,7 @@ Everything lives in `~/Library/Application Support/ClayMore/`:
 | `board.json` | Tasks |
 | `notes.json` | Note list (titles, order, pins) |
 | `notes/*.txt` | One plain-text file per note |
+| `notes/images/` | Images in notes |
 | `archive.json` | Archived tasks |
 
 Notes are ordinary `.txt` files, so you can open them with any editor. Time Machine backs this folder up like the rest of your home folder.
@@ -118,4 +125,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `files`, `click`) runs in its own process; the last two launch the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `files`, `images`, `click`) runs in its own process; the last three launch the full app, so its window flashes up and takes focus for a moment.

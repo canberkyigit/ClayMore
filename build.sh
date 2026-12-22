@@ -3,7 +3,7 @@
 #                        ./build.sh install  → also copies it to /Applications
 #                        ./build.sh dist     → universal (Apple Silicon + Intel) build/ClayMore.zip for releases
 #                        ./build.sh debug    → debug build with dev hooks (DebugHooks.swift)
-#                        ./build.sh test     → builds and runs Tests/ (files and click briefly show the window)
+#                        ./build.sh test     → builds and runs Tests/ (some briefly show the window)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -18,7 +18,7 @@ if [[ "$MODE" == "test" ]]; then
         "${SOURCES[@]}" Tests/*.swift -o build/ClayMoreTests
     # Each suite gets its own process and empty data folder: the store loads once per process.
     # They run side by side, under their own names so they don't share preferences.
-    # files and click both need keyboard focus, so those two take turns.
+    # files, images and click show the window and need keyboard focus, so those take turns.
     OUT=$(mktemp -d)
     run_suites() {
         for suite in "$@"; do
@@ -27,9 +27,9 @@ if [[ "$MODE" == "test" ]]; then
             CLAYMORE_DATA_DIR="$OUT/$suite" "$OUT/ClayMoreTests-$suite" "$suite" > "$OUT/$suite.log" 2>&1 || touch "$OUT/failed"
         done
     }
-    run_suites save & run_suites search & run_suites ux & run_suites files click &
+    run_suites save & run_suites search & run_suites ux & run_suites files images click &
     wait
-    for suite in save search ux files click; do cat "$OUT/$suite.log"; done
+    for suite in save search ux files images click; do cat "$OUT/$suite.log"; done
     failed=0
     [[ -e "$OUT/failed" ]] && failed=1
     rm -rf "$OUT"

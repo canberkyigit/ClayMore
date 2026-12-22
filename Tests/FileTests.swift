@@ -1,15 +1,16 @@
 import AppKit
 
 /// Just enough of a drag for the drop handlers: a pasteboard.
-private final class FakeDrag: NSObject, NSDraggingInfo {
+final class FakeDrag: NSObject, NSDraggingInfo {
     let draggingPasteboard = NSPasteboard(name: .init("ClayMoreTests"))
-    init(_ urls: [URL]) {
+    let draggingLocation: NSPoint
+    init(_ urls: [URL], at location: NSPoint = .zero) {
+        draggingLocation = location
         draggingPasteboard.clearContents()
         draggingPasteboard.writeObjects(urls as [NSURL])
     }
     var draggingDestinationWindow: NSWindow? { nil }
     var draggingSourceOperationMask: NSDragOperation { [.copy, .generic] }
-    var draggingLocation: NSPoint { .zero }
     var draggedImageLocation: NSPoint { .zero }
     var draggedImage: NSImage? { nil }
     var draggingSource: Any? { nil }
@@ -72,7 +73,7 @@ func fileTests() {
     check("every dropped file becomes a note", store.notes.count == count + 2, store.notes.map(\.title))
     check("old Turkish encoding is read", tv.string == "ığüşöç İstanbul", tv.string)
 
-    let binary = file("photo.bin", Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x1A]))
+    let binary = file("data.bin", Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x1A]))
     split.setPosition(split.bounds.width, ofDividerAt: 0)
     check("notes can be hidden", split.notesHidden && !split.boardHidden)
     _ = root.performDragOperation(FakeDrag([binary]))
@@ -80,7 +81,7 @@ func fileTests() {
     check("a binary file opens as hex", tv.string == "8950 4e47 001a", tv.string)
     check("opening a file shows the hidden notes", !split.notesHidden)
     check("⌘S on a hex dump can't suggest the original's name",
-          store.notes.contains { $0.title == "photo.bin.hex" }, store.notes.map(\.title))
+          store.notes.contains { $0.title == "data.bin.hex" }, store.notes.map(\.title))
     check("UTF-16 is read", Files.decode("merhaba".data(using: .utf16)!) == "merhaba")
     check("a folder is refused", (try? Files.read(dir)) == nil)
 

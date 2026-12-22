@@ -64,6 +64,7 @@ final class Store {
     private let dir: URL
     private let boardURL: URL
     private let notesDir: URL
+    private let imagesDir: URL
     private let notesIndexURL: URL
     private let archiveURL: URL
     /// Loaded on first use, so the archive never costs launch time.
@@ -88,6 +89,7 @@ final class Store {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         boardURL = dir.appendingPathComponent("board.json")
         notesDir = dir.appendingPathComponent("notes", isDirectory: true)
+        imagesDir = notesDir.appendingPathComponent("images", isDirectory: true)
         notesIndexURL = dir.appendingPathComponent("notes.json")
         archiveURL = dir.appendingPathComponent("archive.json")
         try? fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
@@ -244,6 +246,39 @@ final class Store {
         return meta
     }
 
+    // MARK: - Note images
+
+    func imageURL(_ name: String) -> URL { imagesDir.appendingPathComponent(name) }
+
+    func addImage(_ data: Data, extension ext: String) throws -> String {
+        try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        let name = UUID().uuidString + "." + ext
+        try data.write(to: imageURL(name), options: .atomic)
+        return name
+    }
+
+    /// Deletes image files no note refers to any more. Runs once, at launch: while the app is open, undo may
+    /// still bring an image back. Queued before any other write, so it sees the notes as they were last saved.
+    func removeUnusedImages() {
+        let notesDir = notesDir, imagesDir = imagesDir
+        io.async {
+            let fm = FileManager.default
+            guard let images = try? fm.contentsOfDirectory(at: imagesDir, includingPropertiesForKeys: [.contentModificationDateKey]),
+                  !images.isEmpty, let files = try? fm.contentsOfDirectory(at: notesDir, includingPropertiesForKeys: nil) else { return }
+            var used = Set<String>()
+            for file in files where file.pathExtension == "txt" {
+                guard let data = try? Data(contentsOf: file) else { return } // can't tell what it uses: keep everything
+                used.formUnion(Images.names(in: String(decoding: data, as: UTF8.self)))
+            }
+            let dayAgo = Date(timeIntervalSinceNow: -86_400)
+            for image in images where !used.contains(image.lastPathComponent)
+                && UUID(uuidString: image.deletingPathExtension().lastPathComponent) != nil {
+                let added = (try? image.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if let added, added < dayAgo { try? fm.removeItem(at: image) }
+            }
+        }
+    }
+
     /// A new note holding a file's text.
     func createNote(text: String, file: String) -> NoteMeta {
         let meta = NoteMeta(title: (file as NSString).lastPathComponent, file: file)
@@ -271,7 +306,7 @@ final class Store {
         meta.modified = Date()
         notes.insert(meta, at: top)
 
-        if searchTexts != nil { searchTexts?[id] = Search.fold(text) }
+        if searchTexts != nil { searchTexts?[id] = Search.fold(Images.strip(text)) }
 
         let data = Data(text.utf8)
         let url = noteURL(id)
@@ -298,7 +333,7 @@ final class Store {
         let pinnedCount = topIndex(pinned: false)
         let range = meta.pinned ? 0...pinnedCount : pinnedCount...notes.count
         notes.insert(meta, at: min(max(index, range.lowerBound), range.upperBound))
-        if searchTexts != nil { searchTexts?[meta.id] = Search.fold(text) }
+        if searchTexts != nil { searchTexts?[meta.id] = Search.fold(Images.strip(text)) }
         let data = Data(text.utf8)
         let url = noteURL(meta.id)
         // Sync: the note is reopened right away and read back from this file.
@@ -317,13 +352,14 @@ final class Store {
     func searchText(ofNote id: UUID) -> String {
         if let text = searchTexts?[id] { return text }
         if searchTexts == nil { searchTexts = [:] }
-        let text = Search.fold(noteText(id))
+        let text = Search.fold(Images.strip(noteText(id)))
         searchTexts?[id] = text
         return text
     }
 
     /// Splits a note into a task: its title line and everything after it.
     static func taskParts(fromNote text: String) -> (title: String, detail: String) {
+        let text = Images.strip(text)
         var lines = text.components(separatedBy: .newlines)
         while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
         guard !lines.isEmpty else { return ("", "") }
@@ -331,11 +367,11 @@ final class Store {
         return (title(from: text), lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// First non-empty line, without leading markdown-ish markers or a checkbox.
+    /// First non-empty line, without leading markdown-ish markers or a checkbox. "Image" if there are only images.
     static func title(from text: String) -> String {
         let strip = CharacterSet(charactersIn: "#*->•").union(.whitespaces)
         var title = ""
-        text.enumerateLines { line, stop in
+        Images.strip(text).enumerateLines { line, stop in
             var t = line.trimmingCharacters(in: strip)
             for box in ["[ ]", "[x]", "[X]"] where t.hasPrefix(box) {
                 t = String(t.dropFirst(box.count)).trimmingCharacters(in: .whitespaces)
@@ -345,7 +381,7 @@ final class Store {
                 stop = true
             }
         }
-        return title
+        return title.isEmpty && !Images.names(in: text).isEmpty ? "Image" : title
     }
 
     // MARK: - Archive

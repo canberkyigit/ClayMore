@@ -142,10 +142,15 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         currentID = id
         Store.shared.currentNoteID = id
         let text = Store.shared.noteText(id)
-        let length = (text as NSString).length
         let attrs = baseAttributes
+        textView.baseAttributes = attrs
         textView.string = text
-        textView.textStorage?.setAttributes(attrs, range: NSRange(location: 0, length: length))
+        if Images.names(in: text).isEmpty {
+            textView.textStorage?.setAttributes(attrs, range: NSRange(location: 0, length: (text as NSString).length))
+        } else {
+            textView.textStorage?.setAttributedString(Images.render(text, attrs))
+        }
+        let length = textView.textStorage?.length ?? 0
         textView.typingAttributes = attrs
         var sel = selections[id] ?? NSRange(location: length, length: 0)
         if NSMaxRange(sel) > length { sel = NSRange(location: length, length: 0) }
@@ -195,6 +200,25 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         focusEditor()
     }
 
+    /// Adds images to the open note, below the line at `index` or the cursor.
+    func insertImages(_ names: [String], at index: Int? = nil) {
+        textView.insertImages(names, at: index)
+        focusEditor()
+    }
+
+    @objc private func menuInsertImage(_ sender: NSMenuItem) { chooseImages(at: sender.tag) }
+
+    /// Picks image files to add below the line at `index` or the cursor.
+    func chooseImages(at index: Int? = nil) {
+        guard let window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK { self?.textView.onDropFiles?(panel.urls, index) }
+        }
+    }
+
     var canSaveToFile: Bool { !editorIsEmpty && window?.attachedSheet == nil }
 
     /// ⌘S: saves a copy of the open note anywhere on the Mac. The note itself keeps autosaving here.
@@ -202,7 +226,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         guard canSaveToFile, let window else { return }
         flush() // the title may be newer than the last autosave
         guard let meta = notes.first(where: { $0.id == currentID }) else { return }
-        let text = textView.string
+        let text = textView.plainText
         let panel = NSSavePanel()
         panel.nameFieldStringValue = Files.suggestedName(for: meta)
         panel.isExtensionHidden = false
@@ -363,7 +387,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     /// The open note may have unsaved edits, so read it from the editor rather than disk.
     private func latestText(of id: UUID) -> String {
-        id == currentID ? textView.string : Store.shared.noteText(id)
+        id == currentID ? textView.plainText : Store.shared.noteText(id)
     }
 
     // MARK: - Saving
@@ -383,7 +407,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private func save(sync: Bool, reload: Bool = true) {
         pendingSave?.cancel()
         pendingSave = nil
-        if Store.shared.saveNote(currentID, text: textView.string, sync: sync), reload { reloadList() }
+        if Store.shared.saveNote(currentID, text: textView.plainText, sync: sync), reload { reloadList() }
         detectLinks()
     }
 
@@ -413,7 +437,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     // Typing right after a link shouldn't extend it.
     func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
-        textView.typingAttributes[.link] = nil
+        textView.typingAttributes = baseAttributes // nor a line under an image take its spacing
         return true
     }
 
@@ -474,6 +498,11 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
             menu.insertItem(item, at: 0)
             menu.insertItem(.separator(), at: 1)
         }
+        let image = NSMenuItem(title: "Insert Image…", action: #selector(menuInsertImage), keyEquivalent: "")
+        image.target = self
+        image.tag = charIndex // the line that was clicked
+        menu.addItem(.separator())
+        menu.addItem(image)
         return menu
     }
 
@@ -485,7 +514,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     @objc func createTaskFromSelection() {
         let range = textView.selectedRange()
         guard range.length > 0 else { return }
-        onCreateTask?((textView.string as NSString).substring(with: range))
+        onCreateTask?(self.textView.plainText(in: range))
     }
 
     // MARK: - Font size
@@ -504,6 +533,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         UserDefaults.standard.set(Double(size), forKey: Self.fontSizeKey)
         textView.font = Self.font(size: size)
         textView.typingAttributes[.font] = textView.font
+        textView.baseAttributes = baseAttributes
     }
 }
 

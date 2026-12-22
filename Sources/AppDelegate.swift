@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         board.onAdd = { [weak self] in self?.setSearch("") }
         // Root view: the split fills it, the search field floats in the title bar strip above it.
         let root = RootView(frame: split.frame)
-        root.onDropFiles = { [weak self] in self?.openFiles($0) }
+        root.onDropFiles = { [weak self] in self?.openFiles($0, at: $1) }
         notes.textView.onDropFiles = root.onDropFiles
         split.autoresizingMask = [.width, .height]
         root.addSubview(split)
@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else {
             window.makeKeyAndOrderFront(nil)
         }
+        Store.shared.removeUnusedImages()
         if !filesToOpen.isEmpty { openFiles(filesToOpen) }
         HotKey.register { [weak self] in self?.toggleWindow() }
 
@@ -140,12 +141,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         openFiles(urls)
     }
 
-    /// Opens each file as a note; the files themselves are left alone.
-    private func openFiles(_ urls: [URL]) {
+    /// Opens each file as a note, and adds images to the open note at `index` or the cursor.
+    /// The files themselves are left alone.
+    private func openFiles(_ urls: [URL], at index: Int? = nil) {
         filesToOpen = []
         showWindow()
         var errors: [String] = []
-        for url in urls {
+        var images: [String] = []
+        for url in urls where Images.isImage(url) {
+            do { images.append(try Images.add(url)) } catch { errors.append(error.localizedDescription) }
+        }
+        if !images.isEmpty {
+            split.showNotes()
+            notes.insertImages(images, at: index)
+        }
+        for url in urls where !Images.isImage(url) {
             do {
                 let file = try Files.read(url)
                 split.showNotes()
@@ -162,6 +172,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func saveToFile(_ sender: Any?) { notes.saveToFile() }
+
+    @objc func insertImage(_ sender: Any?) {
+        split.showNotes()
+        notes.chooseImages()
+    }
 
     // MARK: - Search (centered in the title bar; filters notes and cards as you type)
 

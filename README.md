@@ -61,7 +61,7 @@ To update later: `git pull && ./build.sh install`.
 - **⌘S** saves the open note as a file anywhere on your Mac. Its images go in an `images` folder next to it.
 
 **Archive**
-- The button at the top right opens the archive: deleted notes and archived tasks, with a preview. *Restore* puts one back; *Delete* there is permanent.
+- The button at the top right opens the archive: deleted notes, and deleted or archived tasks, with a preview. *Restore* puts one back where it came from; *Delete* there is permanent.
 - The search box searches the archive while it's open. Esc closes it.
 
 **Notes ↔ tasks**
@@ -99,7 +99,7 @@ On a **selected card**:
 | Key | Action |
 |---|---|
 | ↩ or double-click | Edit |
-| ⌫ | Delete (⌘Z to undo) |
+| ⌫ | Delete: moves to the archive (⌘Z to undo) |
 | ⌘← / ⌘→ | Move to the previous / next column |
 | ← → ↑ ↓ | Move between columns and cards |
 
@@ -113,7 +113,7 @@ Everything lives in `~/Library/Application Support/ClayMore/`:
 | `notes.json` | Note list (titles, order, pins) |
 | `notes/*.txt` | One plain-text file per note |
 | `notes/images/` | Images in notes |
-| `archive.json` | Archived tasks |
+| `archive.json` | Archived and deleted tasks |
 | `archived-notes.json` | Which notes are deleted (their text stays in `notes/`) |
 
 Notes are ordinary `.txt` files, so you can open them with any editor. Time Machine backs this folder up like the rest of your home folder.

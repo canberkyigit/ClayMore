@@ -22,9 +22,9 @@ final class BoardView: FlippedView {
         }
         addSubview(notesGlow)
         resizeSubviews(withOldSize: .zero)
-        // Archiving and restoring change the Done column.
+        // Archiving and restoring change columns from outside.
         NotificationCenter.default.addObserver(forName: Store.archiveDidChange, object: nil, queue: .main) { [weak self] _ in
-            self?.columns[2].reload()
+            self?.columns.forEach { if $0.table.numberOfRows != Store.shared.columns[$0.index].count { $0.reload() } }
         }
     }
 
@@ -112,13 +112,15 @@ final class BoardView: FlippedView {
 
     func archiveDone() { Store.shared.archiveDone() }
 
+    /// Moves the task to the archive; ⌘Z brings it back where it was.
     func delete(column c: Int, row: Int) {
-        let task = Store.shared.remove(column: c, row: row)
-        columns[c].reload()
+        let id = Store.shared.columns[c][row].id
+        Store.shared.deleteTask(column: c, row: row)
         columns[c].select(row: min(row, columns[c].table.numberOfRows - 1), focus: false)
         undoManager?.registerUndo(withTarget: self) { board in
-            Store.shared.insert(task, column: c, row: row)
-            board.columns[c].reload()
+            // Not if it was restored or deleted for good in the archive meanwhile.
+            guard let i = Store.shared.archive.firstIndex(where: { $0.task.id == id }) else { return }
+            Store.shared.restoreArchived(at: i, row: row)
             board.columns[c].select(row: row, focus: true)
         }
         undoManager?.setActionName("Delete Task")

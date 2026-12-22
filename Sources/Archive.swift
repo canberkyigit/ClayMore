@@ -1,6 +1,6 @@
 import AppKit
 
-/// The archive, shown over the board and notes: deleted notes and archived tasks on the left, the selected one
+/// The archive, shown over the board and notes: deleted notes, and deleted or archived tasks, on the left, the selected one
 /// on the right. Deleting something here is permanent.
 final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextViewDelegate {
     enum Section: Int { case notes, tasks }
@@ -194,7 +194,8 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
 
     private func info(_ i: Int) -> String {
         section == .notes ? "Deleted " + Self.dates.string(from: Store.shared.archivedNotes[i].deleted).lowercasedFirst
-            : "Archived " + Self.dates.string(from: Store.shared.archive[i].archived).lowercasedFirst
+            : (Store.shared.archive[i].deleted == true ? "Deleted " : "Archived ")
+                + Self.dates.string(from: Store.shared.archive[i].archived).lowercasedFirst
     }
 
     private func showSelected() {
@@ -204,10 +205,10 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         guard let i = selected else {
             let searching = count > 0
             emptyIcon.image = NSImage(systemSymbolName: searching ? "magnifyingglass" : "archivebox", accessibilityDescription: nil)
-            emptyTitle.stringValue = searching ? "No matches" : section == .notes ? "No deleted notes" : "No archived tasks"
+            emptyTitle.stringValue = searching ? "No matches" : section == .notes ? "No deleted notes" : "No tasks here"
             emptyText.stringValue = searching ? "Nothing in this part of the archive matches the search."
                 : section == .notes ? "Notes you delete come here first, so you can bring them back."
-                : "Archive finished tasks from the Done column to keep them here."
+                : "Tasks you delete, or archive from Done, come here."
             return
         }
         titleLabel.stringValue = title(i)
@@ -300,7 +301,7 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         menu.removeAllItems()
         guard list.clickedRow >= 0 else { return }
         list.selectRowIndexes(IndexSet(integer: list.clickedRow), byExtendingSelection: false)
-        menu.addItem(withTitle: section == .notes ? "Restore" : "Restore to Done", action: #selector(restoreSelected), keyEquivalent: "").target = self
+        menu.addItem(withTitle: section == .notes ? "Restore" : "Restore to \(Store.columnTitles[selected.flatMap { Store.shared.archive[$0].column } ?? 2])", action: #selector(restoreSelected), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Delete Permanently…", action: #selector(deleteSelected), keyEquivalent: "").target = self
     }

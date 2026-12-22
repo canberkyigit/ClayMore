@@ -48,6 +48,10 @@ extension NoteMeta {
 struct ArchivedTask: Codable {
     var task: TaskItem
     var archived = Date()
+    /// Deleted rather than archived from Done. Missing in archives from before deleted tasks came here.
+    var deleted: Bool?
+    /// Where it came from, and goes back to; Done if missing.
+    var column: Int?
 }
 
 /// A deleted note. Its text stays in notes/<id>.txt until it's deleted from the archive too.
@@ -444,11 +448,17 @@ final class Store {
         return done.count
     }
 
-    /// Puts an archived task back at the top of Done.
-    func restoreArchived(at index: Int) {
+    /// Moves a deleted task to the archive.
+    func deleteTask(column: Int, row: Int) {
+        let task = remove(column: column, row: row)
+        setArchive([ArchivedTask(task: task, deleted: true, column: column)] + archive)
+    }
+
+    /// Puts an archived task back in the column it came from.
+    func restoreArchived(at index: Int, row: Int = 0) {
         var items = archive
         let item = items.remove(at: index)
-        insert(item.task, column: 2, row: 0)
+        insert(item.task, column: columns.indices.contains(item.column ?? 2) ? item.column ?? 2 : 2, row: row)
         setArchive(items)
     }
 

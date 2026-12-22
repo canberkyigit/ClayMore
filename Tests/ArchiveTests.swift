@@ -86,6 +86,25 @@ func archiveTests() {
     view.restoreSelected()
     check("a task goes back to Done", store.columns[2].count == 1 && view.list.numberOfRows == 1)
 
+    // Deleted tasks come here too, and go back to their own column.
+    let board = split.subviews.compactMap { $0 as? BoardView }.first!
+    let row = store.columns[0].firstIndex { $0.title == "Renew passport" }!, before = store.columns[0].map(\.id)
+    let passport = store.columns[0][row].id
+    board.delete(column: 0, row: row)
+    check("a deleted task moves to the archive", store.archive.first?.task.id == passport && store.archive.first?.deleted == true
+          && store.columns[0].count == before.count - 1 && board.columns[0].table.numberOfRows == before.count - 1 && view.list.numberOfRows == 2)
+    window.undoManager?.undo()
+    check("⌘Z puts it back in place", store.columns[0].map(\.id) == before && store.archive.count == 1
+          && board.columns[0].table.numberOfRows == before.count)
+    board.delete(column: 0, row: row)
+    view.show(.tasks)
+    view.restoreSelected()
+    check("Restore puts it back in its own column", store.columns[0].first?.id == passport && board.columns[0].table.numberOfRows == before.count)
+    window.undoManager?.undo()
+    check("⌘Z after Restore doesn't duplicate it", store.columns.joined().filter { $0.id == passport }.count == 1)
+    let old = try? JSONDecoder().decode([ArchivedTask].self, from: Data(#"[{"task":{"id":"\#(UUID())","title":"x"},"archived":1}]"#.utf8))
+    check("archives from earlier versions still load", old?.count == 1)
+
     view.close()
     check("closing returns to the note at once", !split.isHidden && window.firstResponder === notes.textView)
     pump(0.4)

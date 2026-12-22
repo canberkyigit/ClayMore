@@ -34,7 +34,9 @@ enum SampleData {
             [TaskItem(title: "Morning workout"),
              TaskItem(title: "Fix flaky login test", detail: "Raised the timeout to 10s")],
         ]
-        try? JSONEncoder().encode(board).write(to: dir.appendingPathComponent("board.json"))
+        // No creation dates: this is what earlier versions saved.
+        let old = board.map { $0.map { task in var task = task; task.created = nil; return task } }
+        try? JSONEncoder().encode(old).write(to: dir.appendingPathComponent("board.json"))
 
         let notes: [(text: String, pinned: Bool)] = [
             ("Weekly planning\n\n- Ship the export flow\n- Review the hiring pipeline\n- [x] Book flights for the offsite\n- [ ] Draft the Q4 roadmap\n\nRefs\n- https://developer.apple.com/documentation/appkit\n", true),
@@ -47,7 +49,7 @@ enum SampleData {
         var index: [NoteMeta] = []
         for (i, note) in notes.enumerated() {
             let meta = NoteMeta(title: Store.title(from: note.text),
-                                modified: Date(timeIntervalSinceReferenceDate: 800_000_000 - Double(i)), pinned: note.pinned)
+                                modified: Date(timeIntervalSinceReferenceDate: 800_000_000 - Double(i)), created: nil, pinned: note.pinned)
             try? Data(note.text.utf8).write(to: notesDir.appendingPathComponent(meta.id.uuidString + ".txt"))
             index.append(meta)
         }

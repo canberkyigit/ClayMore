@@ -69,6 +69,32 @@ func uxTests() {
           handled && tv.selectedRange() == NSRange(location: link + 5, length: 0), tv.selectedRange())
     check("links keep the text cursor", (tv.linkTextAttributes?[.cursor] as? NSCursor) == NSCursor.iBeam)
 
+    // Right-click → Info, on a note and on a card.
+    func info(_ table: NSTableView, _ row: Int) -> [String] {
+        let r = table.rect(ofRow: row)
+        let click = NSEvent.mouseEvent(with: .rightMouseDown, location: table.convert(NSPoint(x: r.midX, y: r.midY), to: nil), modifierFlags: [],
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        guard let menu = table.menu(for: click) else { return ["no menu"] }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let view = menu.items.first { $0.title == "Info" }?.submenu?.items.first?.view as? InfoView
+        return view?.rows.map { "\($0.label): \($0.value)" } ?? ["no Info"]
+    }
+    let todo = board.columns[0].table
+    // The sample data has no creation dates, like notes and tasks from earlier versions.
+    check("an old note's creation isn't made up", info(list, row("Trip to Lisbon")).first == "Created: Not recorded"
+          && info(list, row("Trip to Lisbon")).last?.contains("2026") == true, info(list, row("Trip to Lisbon")))
+    check("a new note has both dates", info(list, row("Groceries")).first?.hasPrefix("Created: Today at") == true, info(list, row("Groceries")))
+    check("an old task's dates aren't made up", info(todo, 0) == ["Created: Not recorded", "Edited: Not recorded"], info(todo, 0))
+    let fresh = store.add("Fresh", to: 0)
+    board.columns[0].reload()
+    check("a new task is created now, never edited", info(todo, 0).first?.hasPrefix("Created: Today at") == true && info(todo, 0).last == "Edited: Never", info(todo, 0))
+    board.moveTask(fresh.id, to: 1, row: 0)
+    check("moving a task isn't an edit", store.columns[1][0].edited == nil)
+    _ = store.update(fresh.id, title: "Fresher", detail: "", priority: .high)
+    check("editing a task is dated", store.columns[1][0].edited != nil && info(board.columns[1].table, 0).last?.contains("ted: ") == true)
+    let copy = try? JSONDecoder().decode(TaskItem.self, from: JSONEncoder().encode(store.columns[1][0]))
+    check("the dates are saved", copy?.created == store.columns[1][0].created && copy?.edited == store.columns[1][0].edited)
+
     // The task editor: title, priority and description only.
     let editor = TaskEditor(task: TaskItem(title: "T"), focusDetail: false)
     editor.loadView()

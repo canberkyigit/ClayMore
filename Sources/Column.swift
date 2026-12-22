@@ -241,6 +241,8 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
                 menu.addItem(withTitle: "Archive", action: #selector(menuArchive), keyEquivalent: "").target = self
                 menu.addItem(.separator())
             }
+            menu.addItem(InfoMenu.item(created: tasks[row].created, edited: tasks[row].edited))
+            menu.addItem(.separator())
             menu.addItem(withTitle: "Delete", action: #selector(menuDelete), keyEquivalent: "").target = self
         }
         // Right-click anywhere in Done (card or empty space) to clear it.

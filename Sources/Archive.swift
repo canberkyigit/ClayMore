@@ -30,15 +30,6 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
     private static let listWidth: CGFloat = 300
     private static let headerHeight: CGFloat = 64
 
-    private static let dates: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB") // the app is in English: "Today at 14:03"
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        f.doesRelativeDateFormatting = true
-        return f
-    }()
-
     override init(frame: NSRect) {
         super.init(frame: frame)
 
@@ -193,9 +184,9 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func info(_ i: Int) -> String {
-        section == .notes ? "Deleted " + Self.dates.string(from: Store.shared.archivedNotes[i].deleted).lowercasedFirst
+        section == .notes ? "Deleted " + Dates.text(Store.shared.archivedNotes[i].deleted).lowercasedFirst
             : (Store.shared.archive[i].deleted == true ? "Deleted " : "Archived ")
-                + Self.dates.string(from: Store.shared.archive[i].archived).lowercasedFirst
+                + Dates.text(Store.shared.archive[i].archived).lowercasedFirst
     }
 
     private func showSelected() {

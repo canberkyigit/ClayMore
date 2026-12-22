@@ -380,6 +380,8 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         let pinTitle = notes[list.clickedRow].pinned ? "Unpin" : "Pin to Top"
         menu.addItem(withTitle: pinTitle, action: #selector(menuTogglePin), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(menuShowInFinder), keyEquivalent: "").target = self
+        let meta = notes[list.clickedRow]
+        menu.addItem(InfoMenu.item(created: meta.created, edited: meta.modified))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Delete Note", action: #selector(menuDelete), keyEquivalent: "").target = self
     }

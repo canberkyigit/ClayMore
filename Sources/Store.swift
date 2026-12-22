@@ -11,6 +11,10 @@ struct TaskItem: Codable {
     var title: String
     var detail: String = ""
     var priority: Priority = .none
+    /// nil for tasks from before this was kept.
+    var created: Date? = Date()
+    /// Last change to the title, description or priority; nil if there hasn't been one.
+    var edited: Date?
 }
 
 extension TaskItem {
@@ -21,6 +25,8 @@ extension TaskItem {
         title = try c.decode(String.self, forKey: .title)
         detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
         priority = (try? c.decodeIfPresent(Priority.self, forKey: .priority)) ?? .none
+        created = try c.decodeIfPresent(Date.self, forKey: .created)
+        edited = try c.decodeIfPresent(Date.self, forKey: .edited)
     }
 }
 
@@ -29,6 +35,8 @@ struct NoteMeta: Codable {
     var id = UUID()
     var title = ""
     var modified = Date()
+    /// nil for notes from before this was kept.
+    var created: Date? = Date()
     var pinned = false
     /// Path of the file the note was opened from; its name is then the note's title.
     var file: String?
@@ -42,6 +50,7 @@ extension NoteMeta {
         modified = try c.decodeIfPresent(Date.self, forKey: .modified) ?? Date()
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         file = try c.decodeIfPresent(String.self, forKey: .file)
+        created = try c.decodeIfPresent(Date.self, forKey: .created)
     }
 }
 
@@ -128,7 +137,7 @@ final class Store {
             // Migrate the single note.txt from v1.
             let legacy = dir.appendingPathComponent("note.txt")
             if let data = try? Data(contentsOf: legacy) {
-                let meta = NoteMeta(title: Self.title(from: String(decoding: data, as: UTF8.self)))
+                let meta = NoteMeta(title: Self.title(from: String(decoding: data, as: UTF8.self)), created: nil)
                 try? fm.moveItem(at: legacy, to: noteURL(meta.id))
                 notes = [meta]
                 writeNotesIndex(sync: true)
@@ -151,7 +160,7 @@ final class Store {
             guard url.pathExtension == "txt", let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
                   !archived.contains(id) else { return nil }
             let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
-            return NoteMeta(id: id, title: Self.title(from: noteText(id)), modified: modified)
+            return NoteMeta(id: id, title: Self.title(from: noteText(id)), modified: modified, created: nil)
         }.sorted { $0.modified > $1.modified }
         writeNotesIndex(sync: true)
     }
@@ -210,6 +219,7 @@ final class Store {
         columns[c][r].title = title
         columns[c][r].detail = detail
         columns[c][r].priority = priority
+        columns[c][r].edited = Date()
         boardChanged()
         return c
     }

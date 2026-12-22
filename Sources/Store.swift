@@ -283,10 +283,11 @@ final class Store {
         return name
     }
 
-    /// Deletes image files no note refers to any more. Runs once, at launch: while the app is open, undo may
+    /// Deletes image files no note or task refers to any more. Runs once, at launch: while the app is open, undo may
     /// still bring an image back. Queued before any other write, so it sees the notes as they were last saved.
     func removeUnusedImages() {
-        let notesDir = notesDir, imagesDir = imagesDir
+        let dir = dir, notesDir = notesDir, imagesDir = imagesDir, archiveURL = archiveURL
+        let board = columns.joined().map(\.detail)
         io.async {
             let fm = FileManager.default
             guard let images = try? fm.contentsOfDirectory(at: imagesDir, includingPropertiesForKeys: [.contentModificationDateKey]),
@@ -295,6 +296,15 @@ final class Store {
             for file in files where file.pathExtension == "txt" {
                 guard let data = try? Data(contentsOf: file) else { return } // can't tell what it uses: keep everything
                 used.formUnion(Images.names(in: String(decoding: data, as: UTF8.self)))
+            }
+            used.formUnion(board.flatMap(Images.names))
+            // A board or archive that couldn't be read may use any of them: keep everything.
+            let backups = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            guard !backups.contains(where: { $0.contains(".unreadable-") }) else { return }
+            if fm.fileExists(atPath: archiveURL.path) {
+                guard let data = try? Data(contentsOf: archiveURL),
+                      let archive = try? JSONDecoder().decode([ArchivedTask].self, from: data) else { return }
+                used.formUnion(archive.flatMap { Images.names(in: $0.task.detail) })
             }
             let dayAgo = Date(timeIntervalSinceNow: -86_400)
             for image in images where !used.contains(image.lastPathComponent)
@@ -390,16 +400,34 @@ final class Store {
 
     /// Splits a note into a task: its title line and everything after it.
     static func taskParts(fromNote text: String) -> (title: String, detail: String) {
-        let text = Images.strip(text)
         var lines = text.components(separatedBy: .newlines)
-        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
-        guard !lines.isEmpty else { return ("", "") }
-        lines.removeFirst()
-        return (title(from: text), lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let i = lines.firstIndex(where: { !Images.strip($0).allSatisfy(\.isWhitespace) }) else {
+            return (title(from: text), text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let first = lines[i]
+        lines[i] = Images.names(in: first).map(Images.reference).joined(separator: "\n")
+        if lines[i].isEmpty { lines.remove(at: i) }
+        return (title(from: first, limit: .max), lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// A task per line of text. An image goes with the line above it.
+    static func tasks(fromLines text: String) -> [TaskItem] {
+        var tasks: [TaskItem] = []
+        for line in text.components(separatedBy: .newlines) {
+            let title = title(from: Images.strip(line), limit: .max)
+            let images = Images.names(in: line).map(Images.reference).joined(separator: "\n")
+            if !title.isEmpty {
+                tasks.append(TaskItem(title: title, detail: images))
+            } else if !images.isEmpty {
+                if tasks.isEmpty { tasks.append(TaskItem(title: "Image")) }
+                tasks[tasks.count - 1].detail += (tasks[tasks.count - 1].detail.isEmpty ? "" : "\n") + images
+            }
+        }
+        return tasks
     }
 
     /// First non-empty line, without leading markdown-ish markers or a checkbox. "Image" if there are only images.
-    static func title(from text: String) -> String {
+    static func title(from text: String, limit: Int = 80) -> String {
         let strip = CharacterSet(charactersIn: "#*->•").union(.whitespaces)
         var title = ""
         Images.strip(text).enumerateLines { line, stop in
@@ -408,7 +436,7 @@ final class Store {
                 t = String(t.dropFirst(box.count)).trimmingCharacters(in: .whitespaces)
             }
             if !t.isEmpty {
-                title = String(t.prefix(80))
+                title = String(t.prefix(limit))
                 stop = true
             }
         }

@@ -40,6 +40,16 @@ final class CardView: NSTableCellView {
         return min(ceil(r.height), ceil(line * maxLines))
     }
 
+    private static let imageGap: CGFloat = 8
+    private static func imageHeight(_ width: CGFloat) -> CGFloat { floor(max(96, min(width * 0.5, 170))) }
+
+    /// The description without its images, which are shown below it.
+    private static func text(_ t: TaskItem) -> String {
+        guard !Images.names(in: t.detail).isEmpty else { return t.detail }
+        return Images.strip(t.detail).components(separatedBy: .newlines)
+            .filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
+    }
+
     private static func textWidth(_ rowWidth: CGFloat) -> CGFloat {
         max(40, rowWidth - 2 * marginX - 2 * padX)
     }
@@ -48,9 +58,11 @@ final class CardView: NSTableCellView {
         let w = textWidth(width)
         var h = 2 * marginY + 2 * padY
             + measure(displayTitle(t), font: titleFont, width: w, line: titleLine, maxLines: maxTitleLines)
-        if !t.detail.isEmpty {
-            h += 2 * dividerPad + 1 + measure(t.detail, font: detailFont, width: w, line: detailLine, maxLines: maxDetailLines)
+        let text = text(t)
+        if !text.isEmpty {
+            h += 2 * dividerPad + 1 + measure(text, font: detailFont, width: w, line: detailLine, maxLines: maxDetailLines)
         }
+        if !Images.names(in: t.detail).isEmpty { h += imageGap + imageHeight(w) }
         return ceil(h)
     }
 
@@ -58,7 +70,7 @@ final class CardView: NSTableCellView {
         let selected = isInSelectedRow
         let card = bounds.insetBy(dx: Self.marginX, dy: Self.marginY)
         Draw.roundedBox(card, radius: 9, fill: Theme.card,
-                        stroke: selected ? .controlAccentColor : Theme.cardBorder)
+                        stroke: selected || isInDropTargetRow ? .controlAccentColor : Theme.cardBorder)
         if let color = Theme.priorityColor(task.priority) {
             color.setFill()
             let stripe = NSRect(x: card.minX + 5, y: card.minY + Self.padY, width: 3, height: card.height - 2 * Self.padY)
@@ -78,19 +90,62 @@ final class CardView: NSTableCellView {
         let th = Self.measure(title, font: Self.titleFont, width: w, line: Self.titleLine, maxLines: Self.maxTitleLines)
         Draw.text(title, in: NSRect(x: x, y: y, width: w, height: th), titleAttrs)
 
-        guard !task.detail.isEmpty else { return }
-        y += th + Self.dividerPad
+        y += th
+        let text = Self.text(task)
+        if !text.isEmpty { y = drawText(text, x: x, y: y, width: w) }
+        let images = Images.names(in: task.detail)
+        if !images.isEmpty {
+            drawImages(images, in: NSRect(x: x, y: y + Self.imageGap, width: w, height: Self.imageHeight(w)))
+        }
+    }
+
+    /// The hairline and the description under it; returns where they end.
+    private func drawText(_ text: String, x: CGFloat, y top: CGFloat, width w: CGFloat) -> CGFloat {
+        var y = top + Self.dividerPad
         Theme.cardBorder.setFill()
         NSRect(x: x, y: y, width: w, height: 1).fill()
         y += 1 + Self.dividerPad
-        let dh = Self.measure(task.detail, font: Self.detailFont, width: w, line: Self.detailLine, maxLines: Self.maxDetailLines)
-        Draw.text(task.detail, in: NSRect(x: x, y: y, width: w, height: dh),
+        let dh = Self.measure(text, font: Self.detailFont, width: w, line: Self.detailLine, maxLines: Self.maxDetailLines)
+        Draw.text(text, in: NSRect(x: x, y: y, width: w, height: dh),
                   [.font: Self.detailFont, .foregroundColor: NSColor.secondaryLabelColor])
+        return y + dh
+    }
+
+    /// The first image, cropped to fill, and how many more there are.
+    private func drawImages(_ names: [String], in rect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).addClip()
+        Theme.inputBG.setFill()
+        rect.fill()
+        if let image = Thumbnails.image(names[0], loaded: { [weak self] in self?.needsDisplay = true }) {
+            let size = image.size, scale = max(rect.width / size.width, rect.height / size.height)
+            let part = NSSize(width: rect.width / scale, height: rect.height / scale)
+            image.draw(in: rect, from: NSRect(x: (size.width - part.width) / 2, y: (size.height - part.height) / 2, width: part.width, height: part.height),
+                       operation: .sourceOver, fraction: isDone ? 0.5 : 1, respectFlipped: true, hints: nil)
+        }
+        guard names.count > 1 else { return }
+        let more = NSAttributedString(string: "+\(names.count - 1)", attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.white,
+        ])
+        let size = more.size()
+        let pill = NSRect(x: rect.maxX - size.width - 18, y: rect.maxY - 24, width: size.width + 12, height: 18)
+        NSColor.black.withAlphaComponent(0.65).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: 9, yRadius: 9).fill()
+        more.draw(at: NSPoint(x: pill.minX + 6, y: pill.minY + (18 - size.height) / 2))
     }
 }
 
 final class CardTableView: NSTableView {
     weak var column: ColumnView?
+
+    // ⌘V, when there's an image to add to the selected card.
+    @objc func paste(_ sender: Any?) { _ = column?.pasteImages(from: .general) }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) { return selectedRow >= 0 && Images.canPaste(from: .general) }
+        return super.validateUserInterfaceItem(item)
+    }
 
     override func keyDown(with event: NSEvent) {
         let cmd = event.modifierFlags.contains(.command)

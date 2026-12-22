@@ -105,6 +105,73 @@ final class BoardView: FlippedView {
         return true
     }
 
+    /// Adds tasks to the top of Todo, in their order. One ⌘Z takes them all away again.
+    func createTasks(_ tasks: [TaskItem]) {
+        onAdd?()
+        for task in tasks.reversed() { Store.shared.insert(task, column: 0, row: 0) }
+        columns[0].reload()
+        columns[0].table.scrollRowToVisible(0)
+        undoManager?.registerUndo(withTarget: self) { board in
+            for task in tasks {
+                if let (c, r) = Store.shared.locate(task.id) { Store.shared.remove(column: c, row: r) }
+            }
+            board.columns.forEach { $0.reload() }
+        }
+        undoManager?.setActionName("Create Tasks")
+    }
+
+    // MARK: - Images
+
+    /// Files dropped on a column that aren't images; they open as notes, as anywhere else.
+    var onDropFiles: (([URL]) -> Void)?
+
+    /// Images go onto the task they were dropped on, or onto a new one. Anything else is handed on.
+    func dropFiles(_ urls: [URL], on id: UUID?, column: Int) {
+        let others = urls.filter { !Images.isImage($0) }
+        if !others.isEmpty { onDropFiles?(others) }
+        guard others.count < urls.count else { return }
+        popover?.close() // it would save the description without the images
+        let (names, errors) = Images.addAll(urls.filter(Images.isImage))
+        Files.showErrors(errors, in: window)
+        guard !names.isEmpty else { return }
+        let images = names.map(Images.reference).joined(separator: "\n")
+        if let id {
+            guard let (c, r) = Store.shared.locate(id) else { return }
+            let old = Store.shared.columns[c][r].detail
+            setDetail(old.isEmpty ? images : old + "\n" + images, of: id)
+            undoManager?.registerUndo(withTarget: self) { $0.setDetail(old, of: id) }
+            undoManager?.setActionName("Add Image")
+        } else {
+            onAdd?()
+            Store.shared.insert(TaskItem(title: "", detail: images), column: column, row: 0)
+            columns[column].reload()
+            // Once the drag is over: open it to be named.
+            DispatchQueue.main.async { [weak self] in
+                NSApp.activate(ignoringOtherApps: true)
+                self?.edit(column: column, row: 0)
+            }
+        }
+    }
+
+    private func setDetail(_ detail: String, of id: UUID) {
+        guard let (c, r) = Store.shared.locate(id) else { return }
+        let task = Store.shared.columns[c][r]
+        _ = Store.shared.update(id, title: task.title, detail: detail, priority: task.priority)
+        columns[c].reload()
+        columns[c].select(row: r, focus: false)
+    }
+
+    /// Picks image files to add to a task.
+    func chooseImages(for id: UUID, column: Int) {
+        guard let window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK { self?.dropFiles(panel.urls, on: id, column: column) }
+        }
+    }
+
     func archive(column c: Int, row: Int) {
         Store.shared.archiveTask(column: c, row: row)
         columns[c].select(row: min(row, columns[c].table.numberOfRows - 1), focus: false)

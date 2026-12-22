@@ -14,6 +14,8 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     var showsBoardGlow = false { didSet { boardGlow.isHidden = !showsBoardGlow } }
     /// Called with the selected text when the user turns it into a task.
     var onCreateTask: ((String) -> Void)?
+    /// Called with a task for each selected line.
+    var onCreateTasks: (([TaskItem]) -> Void)?
     /// Called before a new note is shown, so an active search doesn't hide it.
     var onNewNote: (() -> Void)?
     private var currentID = UUID()
@@ -517,6 +519,12 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
             item.target = self
             menu.insertItem(item, at: 0)
             menu.insertItem(.separator(), at: 1)
+            let count = Store.tasks(fromLines: textView.plainText(in: view.selectedRange())).count
+            if count > 1 {
+                let each = NSMenuItem(title: "Create \(count) Tasks, One per Line", action: #selector(createTasksFromLines), keyEquivalent: "")
+                each.target = self
+                menu.insertItem(each, at: 1)
+            }
         }
         let image = NSMenuItem(title: "Insert Image…", action: #selector(menuInsertImage), keyEquivalent: "")
         image.target = self
@@ -535,6 +543,11 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         let range = textView.selectedRange()
         guard range.length > 0 else { return }
         onCreateTask?(self.textView.plainText(in: range))
+    }
+
+    @objc func createTasksFromLines() {
+        let tasks = Store.tasks(fromLines: textView.plainText(in: textView.selectedRange()))
+        if !tasks.isEmpty { onCreateTasks?(tasks) }
     }
 
     // MARK: - Font size

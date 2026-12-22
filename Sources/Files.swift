@@ -68,6 +68,14 @@ enum Files {
         }
     }
 
+    static func showErrors(_ errors: [String], in window: NSWindow?) {
+        guard !errors.isEmpty, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = errors.count == 1 ? "Couldn’t open the file" : "Couldn’t open \(errors.count) files"
+        alert.informativeText = errors.joined(separator: "\n")
+        alert.beginSheetModal(for: window)
+    }
+
     /// Drags the window takes: files, and images from other apps (a screenshot's thumbnail, a picture in a browser).
     static let dragTypes: [NSPasteboard.PasteboardType] =
         [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
@@ -294,20 +302,13 @@ final class EditorTextView: NSTextView {
         if !pasteImages(from: .general) { super.paste(sender) }
     }
 
-    /// Image files copied in Finder, or an image with no text next to it (apps like Excel offer both).
     func pasteImages(from pb: NSPasteboard) -> Bool {
-        let files = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        guard files.isEmpty ? canPasteImage(from: pb) : files.allSatisfy(Images.isImage) else { return false }
-        return Files.receive(pb) { [weak self] in self?.onDropFiles?($0, nil) }
-    }
-
-    private func canPasteImage(from pb: NSPasteboard) -> Bool {
-        pb.availableType(from: [.png, .tiff]) != nil && pb.availableType(from: [.string]) == nil
+        Images.canPaste(from: pb) && Files.receive(pb) { [weak self] in self?.onDropFiles?($0, nil) }
     }
 
     // A plain-text view would disable Paste when there's only an image to paste.
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(paste(_:)), canPasteImage(from: .general) { return isEditable }
+        if item.action == #selector(paste(_:)), Images.canPaste(from: .general) { return isEditable }
         return super.validateUserInterfaceItem(item)
     }
 

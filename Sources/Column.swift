@@ -33,7 +33,7 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         table.configureAsPlainList()
         table.column = self
         table.allowsTypeSelect = false
-        table.registerForDraggedTypes([.claymoreTask, .claymoreNote])
+        table.registerForDraggedTypes([.claymoreTask, .claymoreNote] + Files.dragTypes)
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.draggingDestinationFeedbackStyle = .gap
         table.dataSource = self
@@ -98,7 +98,7 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         // Row indexes below must match the store's; a reload re-applies the search.
         guard table.numberOfRows == tasks.count else { reload(); return }
         let hidden = Search.isActive
-            ? IndexSet(tasks.indices.filter { !Search.matches(tasks[$0].title, tasks[$0].detail) })
+            ? IndexSet(tasks.indices.filter { !Search.matches(tasks[$0].title, Images.strip(tasks[$0].detail)) })
             : IndexSet()
         let current = table.hiddenRowIndexes
         if hidden != current {
@@ -153,7 +153,12 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
-        guard let type = info.draggingPasteboard.availableType(from: [.claymoreTask, .claymoreNote]) else { return [] }
+        guard let type = info.draggingPasteboard.availableType(from: [.claymoreTask, .claymoreNote]) else {
+            guard Files.canReceive(info.draggingPasteboard) else { return [] }
+            // An image goes onto the card under the mouse, or the whole column for a new one.
+            tableView.setDropRow(tableView.row(at: tableView.convert(info.draggingLocation, from: nil)), dropOperation: .on)
+            return .copy
+        }
         if op == .on { tableView.setDropRow(row, dropOperation: .above) }
         return type == .claymoreNote ? .copy : .move
     }
@@ -161,6 +166,12 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         let pb = info.draggingPasteboard
+        if pb.availableType(from: [.claymoreTask, .claymoreNote]) == nil {
+            let id = dropOperation == .on && tasks.indices.contains(row) ? tasks[row].id : nil
+            return Files.receive(pb) { [weak self] urls in
+                if let self { board.dropFiles(urls, on: id, column: index) }
+            }
+        }
         if let note = pb.string(forType: .claymoreNote) {
             return board.createTask(fromNote: note, column: index, row: row)
         }
@@ -177,6 +188,15 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
 
     func editSelected() {
         if table.selectedRow >= 0 { board.edit(column: index, row: table.selectedRow) }
+    }
+
+    /// ⌘V on a selected card adds the copied image to it.
+    func pasteImages(from pb: NSPasteboard) -> Bool {
+        guard table.selectedRow >= 0, Images.canPaste(from: pb) else { return false }
+        let id = tasks[table.selectedRow].id
+        return Files.receive(pb) { [weak self] urls in
+            if let self { board.dropFiles(urls, on: id, column: index) }
+        }
     }
 
     func deleteSelected() {
@@ -230,6 +250,7 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         let row = table.clickedRow
         if row >= 0 {
             menu.addItem(withTitle: "Edit", action: #selector(menuEdit), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Add Image…", action: #selector(menuAddImage), keyEquivalent: "").target = self
             menu.addItem(.separator())
             for c in 0..<3 where c != index {
                 let item = menu.addItem(withTitle: "Move to \(Store.columnTitles[c])", action: #selector(menuMove(_:)), keyEquivalent: "")
@@ -256,6 +277,7 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
     @objc private func menuArchiveAll() { board.archiveDone() }
 
     @objc private func menuEdit() { board.edit(column: index, row: table.clickedRow) }
+    @objc private func menuAddImage() { board.chooseImages(for: tasks[table.clickedRow].id, column: index) }
     @objc private func menuMove(_ sender: NSMenuItem) { board.moveTask(tasks[table.clickedRow].id, to: sender.tag, row: 0) }
     @objc private func menuDelete() { board.delete(column: index, row: table.clickedRow) }
 }

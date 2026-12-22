@@ -12,8 +12,8 @@ final class TaskEditor: NSViewController, NSPopoverDelegate, NSTextFieldDelegate
     private let titleField = NSTextField.bareInput(font: .systemFont(ofSize: 15, weight: .semibold))
     private let priorityControl = NSSegmentedControl(labels: Priority.allCases.map(\.title),
                                                      trackingMode: .selectOne, target: nil, action: nil)
-    private let detailScroll = NSTextView.scrollableTextView()
-    private var detailView: NSTextView { detailScroll.documentView as! NSTextView }
+    private let detailScroll = EditorTextView.scrollableTextView()
+    private var detailView: EditorTextView { detailScroll.documentView as! EditorTextView }
 
     init(task: TaskItem, focusDetail: Bool) {
         self.task = task
@@ -40,8 +40,15 @@ final class TaskEditor: NSViewController, NSPopoverDelegate, NSTextFieldDelegate
 
         let tv = detailView
         tv.configurePlainText()
-        tv.string = task.detail
         tv.font = .systemFont(ofSize: 13)
+        tv.baseAttributes = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+        tv.typingAttributes = tv.baseAttributes
+        tv.textStorage?.setAttributedString(Images.render(task.detail, tv.baseAttributes))
+        tv.onDropFiles = { [weak self] urls, index in
+            let (names, errors) = Images.addAll(urls.filter(Images.isImage))
+            self?.detailView.insertImages(names, at: index)
+            if !errors.isEmpty || names.isEmpty { NSSound.beep() }
+        }
         tv.textContainerInset = NSSize(width: 4, height: 8)
         tv.delegate = self
         tv.setValue(NSAttributedString(string: "Description", attributes: [
@@ -59,7 +66,19 @@ final class TaskEditor: NSViewController, NSPopoverDelegate, NSTextFieldDelegate
         titleField.nextKeyView = tv
 
         view = v
+        fitDetail()
     }
+
+    /// More room for a description with images.
+    private func fitDetail() {
+        let height: CGFloat = detailView.string.contains("\u{FFFC}") ? 330 : 134
+        guard detailScroll.frame.height != height || preferredContentSize == .zero else { return }
+        detailScroll.frame.size.height = height
+        view.frame.size.height = detailScroll.frame.maxY + 12
+        preferredContentSize = view.frame.size
+    }
+
+    func textDidChange(_ notification: Notification) { fitDetail() }
 
     override func viewDidAppear() {
         super.viewDidAppear()
@@ -92,7 +111,7 @@ final class TaskEditor: NSViewController, NSPopoverDelegate, NSTextFieldDelegate
 
     func popoverWillClose(_ notification: Notification) {
         let title = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let detail = detailView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = detailView.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
         let priority = Priority(rawValue: priorityControl.selectedSegment) ?? .none
         onCommit?(task.id, title, detail, priority)
     }

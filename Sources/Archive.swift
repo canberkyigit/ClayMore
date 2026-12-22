@@ -161,7 +161,7 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         }
         rows = (0..<count).filter { i in
             guard Search.isActive else { return true }
-            if section == .tasks { return Search.matches(store.archive[i].task.title, store.archive[i].task.detail) }
+            if section == .tasks { return Search.matches(store.archive[i].task.title, Images.strip(store.archive[i].task.detail)) }
             let note = store.archivedNotes[i].note
             return Search.matches(folded: Search.fold(note.title) + "\n" + store.searchText(ofNote: note.id))
         }

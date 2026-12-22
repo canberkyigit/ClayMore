@@ -148,6 +148,7 @@ extension NSTextView {
 
 extension NSView {
     /// For cells hosted in a `PlainRowView`, which leaves selection drawing to them.
+    var isInDropTargetRow: Bool { (superview as? NSTableRowView)?.isTargetForDropOperation == true }
     var isInSelectedRow: Bool { (superview as? NSTableRowView)?.isSelected == true }
 }
 
@@ -156,6 +157,11 @@ final class PlainRowView: NSTableRowView {
     override var isSelected: Bool {
         didSet { subviews.forEach { $0.needsDisplay = true } }
     }
+    /// Something is being dragged over it, to be dropped on it.
+    override var isTargetForDropOperation: Bool {
+        didSet { subviews.forEach { $0.needsDisplay = true } }
+    }
+    override func drawDraggingDestinationFeedback(in dirtyRect: NSRect) {}
     override func drawSelection(in dirtyRect: NSRect) {}
     override func drawBackground(in dirtyRect: NSRect) {}
 }

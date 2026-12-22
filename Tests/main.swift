@@ -11,6 +11,7 @@ let suites: [String: (sampleData: Bool, run: () -> Void)] = [
     "save": (false, saveTests),
     "search": (true, searchTests),
     "ux": (true, uxTests),
+    "tasks": (true, taskTests),
     "files": (true, fileTests),
     "images": (true, imageTests),
     "archive": (true, archiveTests),

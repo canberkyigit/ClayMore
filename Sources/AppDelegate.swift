@@ -53,6 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         split.onPanesChanged = { [weak self] in self?.panesChanged() }
         // Selected note text → task at the top of Todo; focus stays in the note.
         notes.onCreateTask = { [weak self] text in self?.board.createTask(fromNote: text, column: 0, row: 0, focus: false) }
+        // Selected lines → a task each, and the board comes in to show them.
+        notes.onCreateTasks = { [weak self] tasks in
+            self?.board.createTasks(tasks)
+            self?.split.showBoard()
+        }
         // Anything new is shown, even if it wouldn't match the current search.
         notes.onNewNote = { [weak self] in self?.setSearch("") }
         board.onAdd = { [weak self] in self?.setSearch("") }
@@ -60,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let root = RootView(frame: split.frame)
         root.onDropFiles = { [weak self] in self?.openFiles($0, at: $1) }
         notes.textView.onDropFiles = root.onDropFiles
+        board.onDropFiles = { [weak self] in self?.openFiles($0) }
         split.autoresizingMask = [.width, .height]
         root.addSubview(split)
         window.contentView = root
@@ -158,11 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         filesToOpen = []
         showWindow()
         closeArchive()
-        var errors: [String] = []
-        var images: [String] = []
-        for url in urls where Images.isImage(url) {
-            do { images.append(try Images.add(url)) } catch { errors.append(error.localizedDescription) }
-        }
+        var (images, errors) = Images.addAll(urls.filter(Images.isImage))
         if !images.isEmpty {
             split.showNotes()
             notes.insertImages(images, at: index)
@@ -176,11 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 errors.append(error.localizedDescription)
             }
         }
-        guard !errors.isEmpty else { return }
-        let alert = NSAlert()
-        alert.messageText = errors.count == 1 ? "Couldn’t open the file" : "Couldn’t open \(errors.count) files"
-        alert.informativeText = errors.joined(separator: "\n")
-        alert.beginSheetModal(for: window)
+        Files.showErrors(errors, in: window)
     }
 
     @objc func saveToFile(_ sender: Any?) { notes.saveToFile() }

@@ -60,12 +60,17 @@ To update later: `git pull && ./build.sh install`.
 - Drop any other file on the window or the Dock icon to open it as a note, whatever its extension. Files that aren't text open as a hex dump. The original file isn't changed.
 - **⌘S** saves the open note as a file anywhere on your Mac. Its images go in an `images` folder next to it.
 
+**Images on tasks**
+- Drop an image on a card, select the card and paste one, or right-click → *Add Image…*. The card shows a preview; open the card to see it in full, resize or delete it.
+- Dropped on an empty part of a column, an image becomes a new card.
+
 **Archive**
 - The button at the top right opens the archive: deleted notes, and deleted or archived tasks, with a preview. *Restore* puts one back where it came from; *Delete* there is permanent.
 - The search box searches the archive while it's open. Esc closes it.
 
 **Notes ↔ tasks**
-- Drag a note onto a column to turn it into a task (first line → name, the rest → description). The note is kept.
+- Drag a note onto a column to turn it into a task (first line → name, the rest → description, images included). The note is kept.
+- Select several lines, right-click → *Create N Tasks, One per Line*: each becomes a card in Todo. An image goes with the line above it.
 - Select text in a note and press **⌘T** (or right-click → *Create Task*) to add it to Todo.
 - Right-click a note → *Show in Finder*: notes are plain .txt files.
 
@@ -131,4 +136,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `files`, `images`, `archive`, `click`) runs in its own process; the last four launch the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `files`, `images`, `archive`, `click`) runs in its own process; the last four launch the full app, so its window flashes up and takes focus for a moment.

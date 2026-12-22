@@ -20,8 +20,13 @@ func imageTests() {
     try! fm.createDirectory(at: imagesDir, withIntermediateDirectories: true)
     let old = imagesDir.appendingPathComponent(UUID().uuidString + ".png"), used = imagesDir.appendingPathComponent(UUID().uuidString + ".png")
     let recent = imagesDir.appendingPathComponent(UUID().uuidString + ".png"), foreign = imagesDir.appendingPathComponent("mine.png")
-    for url in [old, used, recent, foreign] { try! png(4, 4).write(to: url) }
-    for url in [old, used, foreign] {
+    let onCard = imagesDir.appendingPathComponent(UUID().uuidString + ".png"), onArchived = imagesDir.appendingPathComponent(UUID().uuidString + ".png")
+    let card = TaskItem(title: "Card", detail: Images.reference(onCard.lastPathComponent))
+    let archived = ArchivedTask(task: TaskItem(title: "Old", detail: Images.reference(onArchived.lastPathComponent)))
+    try! JSONEncoder().encode([[card], [], []]).write(to: dataDir.appendingPathComponent("board.json"))
+    try! JSONEncoder().encode([archived]).write(to: dataDir.appendingPathComponent("archive.json"))
+    for url in [old, used, recent, foreign, onCard, onArchived] { try! png(4, 4).write(to: url) }
+    for url in [old, used, foreign, onCard, onArchived] {
         try! fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -200_000)], ofItemAtPath: url.path)
     }
     try! Data("![](images/\(used.lastPathComponent))".utf8).write(to: dataDir.appendingPathComponent("notes/\(UUID().uuidString).txt"))
@@ -112,8 +117,9 @@ func imageTests() {
     delegate.setSearch(String(first.prefix(8)))
     check("search ignores image file names", !notes.hasMatch)
     delegate.setSearch("")
+    check("images on cards and archived tasks are kept", fm.fileExists(atPath: onCard.path) && fm.fileExists(atPath: onArchived.path))
     check("titles skip images", Store.title(from: "\(line)\nHello") == "Hello" && Store.title(from: line) == "Image")
-    check("tasks leave images out", Store.taskParts(fromNote: "\(line)\nBuy\n\(line)\nmilk") == ("Buy", "milk"),
+    check("a note's images come along to its task", Store.taskParts(fromNote: "\(line)\nBuy\n\(line)\nmilk") == ("Buy", "\(line)\n\(line)\nmilk"),
           Store.taskParts(fromNote: "\(line)\nBuy\n\(line)\nmilk"))
     check("a reference to a missing file stays text",
           !Images.render("![](images/\(UUID().uuidString).png)", [:]).string.contains("\u{FFFC}"))

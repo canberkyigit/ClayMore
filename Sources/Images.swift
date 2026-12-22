@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Images inside notes. A note stays a plain .txt file: each image is a file in notes/images,
+/// Images inside notes and task descriptions. A note stays a plain .txt file: each image is a file in notes/images,
 /// and the text refers to it with a Markdown line, `![](images/<id>.png)`, or `![|300](images/<id>.png)`
 /// once it's been resized to 300 points wide (the way Obsidian writes it).
 enum Images {
@@ -25,6 +25,24 @@ enum Images {
             throw Files.Failure(errorDescription: "“\(url.lastPathComponent)” can’t be read as an image.")
         }
         return try Store.shared.addImage(Data(contentsOf: url), extension: url.pathExtension.lowercased())
+    }
+
+    /// Adds what it can; the rest comes back as error messages.
+    static func addAll(_ urls: [URL]) -> (names: [String], errors: [String]) {
+        var names: [String] = [], errors: [String] = []
+        for url in urls {
+            do { names.append(try add(url)) } catch { errors.append(error.localizedDescription) }
+        }
+        return (names, errors)
+    }
+
+    static func reference(_ name: String) -> String { "![](images/\(name))" }
+
+    /// Image files copied in Finder, or an image with no text next to it (apps like Excel offer both).
+    static func canPaste(from pb: NSPasteboard) -> Bool {
+        let files = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard files.isEmpty else { return files.allSatisfy(isImage) }
+        return pb.availableType(from: [.png, .tiff]) != nil && pb.availableType(from: [.string]) == nil
     }
 
     /// The image on the pasteboard as PNG, e.g. a copied screenshot.
@@ -70,6 +88,31 @@ enum Images {
             out.replaceCharacters(in: range, with: String(repeating: image.reference, count: range.length))
         }
         return out as String
+    }
+}
+
+/// Small versions of images for the cards, loaded off the main thread.
+enum Thumbnails {
+    private static let cache = NSCache<NSString, NSImage>()
+    /// Files that can't be read; not tried again on every redraw.
+    private static var failed = Set<String>()
+
+    /// The thumbnail if it's loaded; otherwise starts loading it and calls `loaded` when it's there.
+    static func image(_ name: String, loaded: @escaping () -> Void) -> NSImage? {
+        if let image = cache.object(forKey: name as NSString) { return image }
+        guard !failed.contains(name) else { return nil }
+        let url = Store.shared.imageURL(name)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                           kCGImageSourceThumbnailMaxPixelSize: 900] as CFDictionary
+            let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options) }
+                .map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+            DispatchQueue.main.async {
+                if let image { cache.setObject(image, forKey: name as NSString) } else { failed.insert(name) }
+                loaded()
+            }
+        }
+        return nil
     }
 }
 

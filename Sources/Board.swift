@@ -98,6 +98,12 @@ final class BoardView: FlippedView {
         return true
     }
 
+    /// Selects a task and scrolls to it.
+    func reveal(_ id: UUID) {
+        guard let (c, r) = Store.shared.locate(id) else { NSSound.beep(); return }
+        columns[c].select(row: r, focus: true)
+    }
+
     // MARK: - Mutations
 
     func moveTask(_ id: UUID, to column: Int, row: Int) {

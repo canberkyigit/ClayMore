@@ -80,6 +80,8 @@ final class Store {
 
     static let archiveDidChange = Notification.Name("ClayMoreArchiveDidChange")
     static let noteArchiveDidChange = Notification.Name("ClayMoreNoteArchiveDidChange")
+    /// Something was moved to a workspace that isn't open.
+    static let otherWorkspaceDidChange = Notification.Name("ClayMoreOtherWorkspaceDidChange")
 
     private(set) var columns: [[TaskItem]] = [[], [], []]
     /// Pinned notes first, then the rest; each group most recently modified first.
@@ -97,7 +99,10 @@ final class Store {
     /// Loaded on first use, so the archive never costs launch time.
     private var archiveCache: [ArchivedTask]?
     private var archivedNotesCache: [ArchivedNote]?
-    private let io = DispatchQueue(label: "claymore.io", qos: .utility)
+    let saver = Saver()
+    private var io: DispatchQueue { saver.io }
+    /// What couldn't be read, for the user to know. Its files are kept.
+    private(set) var unreadable: [String] = []
     private var pendingBoardSave: DispatchWorkItem?
     /// The index differs from disk only in modification dates; written on the next flush.
     private var notesIndexDirty = false
@@ -130,23 +135,12 @@ final class Store {
         archivedNotesURL = dir.appendingPathComponent("archived-notes.json")
         try? fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
 
-        if let data = try? Data(contentsOf: boardURL) {
-            if let saved = try? JSONDecoder().decode([[TaskItem]].self, from: data), saved.count == 3 {
-                columns = saved
-            } else {
-                backUpUnreadable(boardURL)
-            }
-        }
+        if case .value(let saved) = load([[TaskItem]].self, from: boardURL, "The tasks", valid: { $0.count == 3 }) { columns = saved }
 
-        if let data = try? Data(contentsOf: notesIndexURL) {
-            if let saved = try? JSONDecoder().decode([NoteMeta].self, from: data) {
-                notes = saved
-            } else {
-                // Unreadable index: keep a copy and rebuild it from the note files themselves.
-                backUpUnreadable(notesIndexURL)
-                rebuildNotesIndex()
-            }
-        } else {
+        switch load([NoteMeta].self, from: notesIndexURL, "The order of the notes, and which are pinned,") {
+        case .value(let saved): notes = saved
+        case .unusable: rebuildNotesIndex() // from the note files themselves
+        case .missing:
             // Migrate the single note.txt from v1.
             let legacy = dir.appendingPathComponent("note.txt")
             if let data = try? Data(contentsOf: legacy) {
@@ -158,12 +152,23 @@ final class Store {
         }
     }
 
-    /// Keeps a copy of a file we couldn't parse, instead of overwriting it on the next save.
-    private func backUpUnreadable(_ url: URL) {
-        let name = url.deletingPathExtension().lastPathComponent
-        let backup = dir.appendingPathComponent("\(name).unreadable-\(Int(Date().timeIntervalSince1970)).json")
-        try? FileManager.default.copyItem(at: url, to: backup)
+    private enum Loaded<T> { case value(T), missing, unusable }
+
+    /// Reads one of the store's lists. One that can't be used is kept: the next save goes in its place, not over it.
+    private func load<T: Decodable>(_ type: T.Type, from url: URL, _ what: String, valid: (T) -> Bool = { _ in true }) -> Loaded<T> {
+        switch SavedFile.read(url) {
+        case .missing: return .missing
+        case .data(let data):
+            if let value = try? JSONDecoder().decode(type, from: data), valid(value) { return .value(value) }
+            try? FileManager.default.copyItem(at: url, to: SavedFile.aside(url))
+        case .unreadable:
+            saver.keepAside(url)
+        }
+        unreadable.append("\(what) couldn’t be read. The file is still in ClayMore’s folder.")
+        return .unusable
     }
+
+    func clearUnreadable() { unreadable = [] }
 
     private func rebuildNotesIndex() {
         let fm = FileManager.default
@@ -178,16 +183,14 @@ final class Store {
         writeNotesIndex(sync: true)
     }
 
-    private func run(sync: Bool, _ work: @escaping () -> Void) {
-        // Serial queue keeps a sync flush from being overwritten by an older async write.
-        sync ? io.sync(execute: work) : io.async(execute: work)
-    }
-
-    /// Writes whatever is pending and waits until all of it is on disk.
-    func finishWrites() {
+    /// Writes whatever is pending and waits for it. False if some of it couldn't be written.
+    @discardableResult
+    func finishWrites() -> Bool {
         flushBoard()
         flushNotesIndex()
         io.sync {}
+        if saver.error != nil { saver.retry(sync: true) }
+        return saver.error == nil
     }
 
     // MARK: - Board
@@ -274,8 +277,7 @@ final class Store {
     private func writeBoard(sync: Bool) {
         pendingBoardSave = nil
         guard let data = try? JSONEncoder().encode(columns) else { return }
-        let url = boardURL
-        run(sync: sync) { _ = try? data.write(to: url, options: .atomic) }
+        saver.write(data, to: boardURL, sync: sync)
     }
 
     // MARK: - Notes
@@ -293,9 +295,28 @@ final class Store {
         notesDir.appendingPathComponent(id.uuidString + ".txt")
     }
 
-    func noteText(_ id: UUID) -> String {
-        guard let data = try? Data(contentsOf: noteURL(id)) else { return "" }
-        return String(decoding: data, as: UTF8.self)
+    /// A note's text, or nil if there should be some but it can't be read. Never take that for a blank note.
+    func savedText(_ id: UUID, tries: Int = 3) -> String? {
+        let url = noteURL(id)
+        if let data = saver.pending(url) { return String(decoding: data, as: UTF8.self) }
+        switch SavedFile.read(url, tries: tries) {
+        case .data(let data): return String(decoding: data, as: UTF8.self)
+        case .unreadable: return nil
+        // A new note has no file until something is written in it, nor a title.
+        case .missing: return title(ofNote: id) == "" ? "" : nil
+        }
+    }
+
+    /// Reads a note's text on any thread, once `noteURL` has said where it is. Nil if that can't be done now.
+    func textReader(_ id: UUID) -> () -> String? {
+        let url = noteURL(id), saver = saver
+        return { (saver.pending(url) ?? (try? Data(contentsOf: url))).map { String(decoding: $0, as: UTF8.self) } }
+    }
+
+    func noteText(_ id: UUID) -> String { savedText(id) ?? "" }
+
+    private func title(ofNote id: UUID) -> String? {
+        notes.first { $0.id == id }?.title ?? archivedNotes.first { $0.note.id == id }?.note.title
     }
 
     /// Top of the note's group: index 0 for pinned notes, right after the pinned block otherwise.
@@ -324,6 +345,7 @@ final class Store {
     /// Deletes image files no note or task refers to any more. Runs only when a workspace opens: after that, undo may
     /// still bring an image back. Queued before any other write, so it sees the notes as they were last saved.
     func removeUnusedImages() {
+        guard unreadable.isEmpty else { return } // what's missing may use any of them
         let dir = dir, notesDir = notesDir, imagesDir = imagesDir, archiveURL = archiveURL
         let board = columns.joined().map(\.detail)
         io.async {
@@ -384,7 +406,7 @@ final class Store {
 
         let data = Data(text.utf8)
         let url = noteURL(id)
-        run(sync: sync) { _ = try? data.write(to: url, options: .atomic) }
+        saver.write(data, to: url, sync: sync)
         // Typing that doesn't change the title or order only touches the note's own file.
         if listChanged || sync { writeNotesIndex(sync: sync) } else { notesIndexDirty = true }
         return listChanged
@@ -398,8 +420,7 @@ final class Store {
     func deleteNote(_ id: UUID) {
         notes.removeAll { $0.id == id }
         searchTexts?[id] = nil
-        let url = noteURL(id)
-        io.async { _ = try? FileManager.default.removeItem(at: url) }
+        saver.delete(noteURL(id))
         writeNotesIndex(sync: false)
     }
 
@@ -410,7 +431,7 @@ final class Store {
         let data = Data(text.utf8)
         let url = noteURL(meta.id)
         // Sync: the note is reopened right away and read back from this file.
-        run(sync: true) { _ = try? data.write(to: url, options: .atomic) }
+        saver.write(data, to: url, sync: true)
         writeNotesIndex(sync: false)
     }
 
@@ -423,15 +444,15 @@ final class Store {
     private func writeNotesIndex(sync: Bool) {
         notesIndexDirty = false
         guard let data = try? JSONEncoder().encode(notes) else { return }
-        let url = notesIndexURL
-        run(sync: sync) { _ = try? data.write(to: url, options: .atomic) }
+        saver.write(data, to: notesIndexURL, sync: sync)
     }
 
     /// A note's saved text, folded for `Search`.
     func searchText(ofNote id: UUID) -> String {
         if let text = searchTexts?[id] { return text }
+        guard let saved = savedText(id, tries: 1) else { return Search.fold(title(ofNote: id) ?? "") }
         if searchTexts == nil { searchTexts = [:] }
-        let text = Search.fold(Images.strip(noteText(id)))
+        let text = Search.fold(Images.strip(saved))
         searchTexts?[id] = text
         return text
     }
@@ -551,27 +572,21 @@ final class Store {
 
     // MARK: - Archive
 
+    /// The archive as far as it's been loaded. What hasn't been is still as it is on disk.
+    var knownArchive: (tasks: [ArchivedTask]?, notes: [ArchivedNote]?) { (archiveCache, archivedNotesCache) }
+
     /// Newest first.
     var archive: [ArchivedTask] {
         if let cached = archiveCache { return cached }
         var loaded: [ArchivedTask] = []
-        if let data = try? Data(contentsOf: archiveURL) {
-            if let saved = try? JSONDecoder().decode([ArchivedTask].self, from: data) {
-                loaded = saved
-            } else {
-                backUpUnreadable(archiveURL)
-            }
-        }
+        if case .value(let saved) = load([ArchivedTask].self, from: archiveURL, "The archived tasks") { loaded = saved }
         archiveCache = loaded
         return loaded
     }
 
     private func setArchive(_ items: [ArchivedTask]) {
         archiveCache = items
-        if let data = try? JSONEncoder().encode(items) {
-            let url = archiveURL
-            run(sync: false) { _ = try? data.write(to: url, options: .atomic) }
-        }
+        if let data = try? JSONEncoder().encode(items) { saver.write(data, to: archiveURL, sync: false) }
         NotificationCenter.default.post(name: Self.archiveDidChange, object: nil)
     }
 
@@ -644,34 +659,25 @@ final class Store {
     var archivedNotes: [ArchivedNote] {
         if let cached = archivedNotesCache { return cached }
         var loaded: [ArchivedNote] = []
-        if let data = try? Data(contentsOf: archivedNotesURL) {
-            if let saved = try? JSONDecoder().decode([ArchivedNote].self, from: data) {
-                loaded = saved
-            } else {
-                backUpUnreadable(archivedNotesURL)
-            }
-        }
+        if case .value(let saved) = load([ArchivedNote].self, from: archivedNotesURL, "The list of deleted notes") { loaded = saved }
         archivedNotesCache = loaded
         return loaded
     }
 
     private func setArchivedNotes(_ items: [ArchivedNote]) {
         archivedNotesCache = items
-        if let data = try? JSONEncoder().encode(items) {
-            let url = archivedNotesURL
-            run(sync: false) { _ = try? data.write(to: url, options: .atomic) }
-        }
+        if let data = try? JSONEncoder().encode(items) { saver.write(data, to: archivedNotesURL, sync: false) }
     }
 
-    /// Moves a deleted note to the archive, with its latest text.
-    func archiveNote(_ id: UUID, text: String) {
+    /// Moves a deleted note to the archive, with its latest text; nil if that can't be read, which leaves its file as it is.
+    func archiveNote(_ id: UUID, text: String?) {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
         var meta = notes.remove(at: i)
-        if meta.file == nil { meta.title = Self.title(from: text) }
-        if searchTexts != nil { searchTexts?[id] = Search.fold(Images.strip(text)) }
-        let data = Data(text.utf8)
-        let url = noteURL(id)
-        run(sync: true) { _ = try? data.write(to: url, options: .atomic) }
+        if let text {
+            if meta.file == nil { meta.title = Self.title(from: text) }
+            if searchTexts != nil { searchTexts?[id] = Search.fold(Images.strip(text)) }
+            saver.write(Data(text.utf8), to: noteURL(id), sync: true)
+        }
         // Into one list before out of the other: a crash in between can't lose the note.
         setArchivedNotes([ArchivedNote(note: meta)] + archivedNotes)
         writeNotesIndex(sync: false)
@@ -696,8 +702,7 @@ final class Store {
         setArchivedNotes(archivedNotes.filter { !ids.contains($0.note.id) })
         for id in ids {
             searchTexts?[id] = nil
-            let url = noteURL(id)
-            io.async { _ = try? FileManager.default.removeItem(at: url) }
+            saver.delete(noteURL(id))
         }
         NotificationCenter.default.post(name: Self.noteArchiveDidChange, object: nil)
     }

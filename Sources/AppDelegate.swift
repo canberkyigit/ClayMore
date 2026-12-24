@@ -13,7 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var windowWasClosed = false
     private let archiveButton = ArchiveButton()
     private let workspaceButton = WorkspaceButton()
+    private let elsewhere = Elsewhere()
     private var archiveBuilt = false
+    private let saveWarning = SaveWarning(frame: NSRect(origin: .zero, size: SaveWarning.size))
+    private var retryTimer: Timer?
+    /// Asked before quitting with something unsaved. Replaced by the tests.
+    var quitsUnsaved: (Error) -> Bool = AppDelegate.askToQuitUnsaved
     /// Built when first opened.
     private lazy var archiveView: ArchiveView = {
         let view = ArchiveView(frame: split.frame)
@@ -74,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         root.addSubview(split)
         window.contentView = root
         setUpSearch(in: root)
+        setUpSaveWarning(in: root)
 
         if !window.setFrameUsingName("ClayMoreMain") { window.center() }
         window.setFrameAutosaveName("ClayMoreMain")
@@ -98,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Store.shared.prepareSearch(after: 0.3)
         DispatchQueue.main.async { [weak self] in self?.archiveOldDone() }
         if !filesToOpen.isEmpty { openFiles(filesToOpen) }
+        showUnreadable()
         HotKey.register { [weak self] in self?.toggleWindow() }
 
         #if DEBUG
@@ -113,7 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     // The app stays open for days, so launch alone isn't enough.
-    func applicationDidBecomeActive(_ notification: Notification) { archiveOldDone() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        archiveOldDone()
+        notes?.readAgain()
+    }
 
     private func archiveOldDone() {
         // Not under an open editor, which may be on one of them.
@@ -127,6 +137,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         notes.flush()
         Store.shared.flushNotesIndex()
         Store.shared.flushBoard()
+    }
+
+    // MARK: - When the disk won't cooperate
+
+    private func setUpSaveWarning(in root: NSView) {
+        let size = SaveWarning.size
+        saveWarning.frame.origin = NSPoint(x: floor((root.bounds.width - size.width) / 2), y: 24)
+        saveWarning.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        saveWarning.onRetry = { Store.shared.saver.retry(sync: false) }
+        root.addSubview(saveWarning)
+        NotificationCenter.default.addObserver(forName: Saver.didChange, object: nil, queue: nil) { [weak self] _ in self?.savingChanged() }
+    }
+
+    private func savingChanged() {
+        let error = Store.shared.saver.error
+        saveWarning.show(error)
+        if error == nil {
+            retryTimer?.invalidate()
+            retryTimer = nil
+        } else if retryTimer == nil {
+            retryTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in Store.shared.saver.retry(sync: false) }
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard window != nil else { return .terminateNow }
+        board.closeEditor()
+        flush()
+        guard !Store.shared.finishWrites(), let error = Store.shared.saver.error else { return .terminateNow }
+        return quitsUnsaved(error) ? .terminateNow : .terminateCancel
+    }
+
+    private static func askToQuitUnsaved(_ error: Error) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Your latest changes aren’t saved"
+        alert.informativeText = "They couldn’t be written: \(Saver.reason(error)). If you quit now, they’re lost."
+        alert.addButton(withTitle: "Don’t Quit")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Says so if some of the workspace's data couldn't be read, instead of just showing less.
+    private func showUnreadable() {
+        let what = Store.shared.unreadable
+        guard !what.isEmpty, window.attachedSheet == nil else { return }
+        Store.shared.clearUnreadable()
+        Files.showErrors(what, title: "Some of your data couldn’t be read", in: window)
     }
 
     // MARK: - Window
@@ -210,6 +267,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// A plain field rather than an NSToolbar, which cost ~50 ms of launch time.
     private func setUpSearch(in root: NSView) {
+        elsewhere.onResults = { [weak self] in self?.notes.showElsewhere($0, terms: $1) }
+        notes.elsewhere.onOpen = { [weak self] in self?.openFound($0) }
+        for name in [Store.archiveDidChange, Store.noteArchiveDidChange, Store.otherWorkspaceDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.elsewhere.invalidate()
+                if Search.isActive { self?.elsewhere.search(Search.terms) }
+            }
+        }
         searchBox.field.delegate = self
         searchBox.onClear = { [weak self] in
             self?.setSearch("")
@@ -254,6 +319,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         board.applySearch()
         notes.applySearch()
         if archiveOpen { archiveView.applySearch() }
+        elsewhere.search(Search.terms)
+    }
+
+    /// Goes to something the search found in another workspace or an archive.
+    private func openFound(_ item: FoundItem) {
+        let terms = Search.terms
+        if item.workspace.id != Workspaces.shared.current.id {
+            switchWorkspace(to: item.workspace)
+            guard item.workspace.id == Workspaces.shared.current.id else { return } // it said why
+        }
+        if item.archived {
+            openArchive()
+            archiveView.show(item.kind == .note ? .notes : .tasks, selecting: item.id)
+        } else if item.kind == .note {
+            split.showNotes()
+            notes.reveal(item.id, terms: terms)
+        } else {
+            split.showBoard()
+            board.reveal(item.id)
+        }
     }
 
     @objc func focusSearch(_ sender: Any?) {
@@ -276,6 +361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } else if board.hasMatch {
                 split.showBoard()
                 _ = board.focusFirstMatch()
+            } else if !notes.elsewhere.isHidden {
+                split.showNotes()
+                _ = notes.elsewhere.focusFirst()
             }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
@@ -344,6 +432,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // Everything on screen goes to the workspace it belongs to first.
         board.closeEditor()
         flush()
+        guard Store.shared.finishWrites() else {
+            // They're only in memory, which goes with the switch.
+            Files.showErrors(["This workspace has changes that couldn’t be saved yet."], title: "Couldn’t switch to “\(workspace.name)”", in: window)
+            return
+        }
         if archiveOpen {
             // At once, not faded: its rows belong to the workspace being left.
             archiveButton.isOpen = false
@@ -363,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.undoManager?.removeAllActions()
         updateWorkspaceButton()
         if split.notesHidden { window.makeFirstResponder(nil) } else { notes.focusEditor() }
+        showUnreadable()
     }
 
     @objc func newWorkspace(_ sender: Any?) {
@@ -427,6 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.contentView?.addSubview(archiveView, positioned: .above, relativeTo: split)
         archiveView.show(.notes)
         window.makeFirstResponder(archiveView.list)
+        showUnreadable()
         fadeArchive(to: 1) { [weak self] in
             // Out of the way entirely, or its cursors and tooltips would show through.
             if self?.archiveOpen == true { self?.split.isHidden = true }

@@ -116,9 +116,15 @@ enum Thumbnails {
     }
 }
 
-/// An image in the editor, scaled down to fit.
+/// An image in the editor, scaled down to fit. A photo is only loaded as large as it's shown, off the main thread;
+/// until it's there, its place is kept.
 final class NoteImage: NSTextAttachment {
+    /// Posted by an image that has arrived and has to be drawn.
+    static let didLoad = Notification.Name("ClayMoreNoteImageDidLoad")
+
     let name: String
+    /// The whole image's size in points.
+    let fullSize: NSSize
     /// Width the user chose, in points; nil fits the image to the editor.
     var width: CGFloat?
     static let minWidth: CGFloat = 40
@@ -127,11 +133,71 @@ final class NoteImage: NSTextAttachment {
     var reference: String { "![\(width.map { "|\(Int($0))" } ?? "")](images/\(name))" }
 
     init?(name: String, width: CGFloat? = nil) {
-        guard let picture = NSImage(contentsOf: Store.shared.imageURL(name)) else { return nil }
+        let url = Store.shared.imageURL(name)
+        guard let picture = NSImage(contentsOf: url) else { return nil } // reads the size; decoding waits until it's drawn
         self.name = name
         self.width = width
+        fullSize = picture.size
         super.init(data: nil, ofType: nil)
-        image = picture
+
+        let pixels = picture.representations.map { max($0.pixelsWide, $0.pixelsHigh) }.max() ?? 0
+        let needed = Self.pixelsNeeded(for: fullSize, width: width)
+        guard pixels > needed * 5 / 4 else { image = picture; return } // small enough, or no pixels at all (SVG)
+        let key = "\(name) \(needed)" as NSString
+        if let ready = Self.cache.object(forKey: key) { image = ready; return }
+        image = Self.placeholder
+        Self.loader.addOperation { [size = fullSize, weak self] in
+            let small = Self.downsampled(url, pixels: needed, size: size)
+            DispatchQueue.main.async {
+                if let small {
+                    Self.cache.setObject(small, forKey: key, cost: needed * needed * 4)
+                }
+                guard let self else { return }
+                self.image = small ?? picture
+                NotificationCenter.default.post(name: Self.didLoad, object: self)
+            }
+        }
+    }
+
+    private static let placeholder = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
+        Theme.inputBG.setFill()
+        rect.fill()
+        return true
+    }
+
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 64_000_000
+        return cache
+    }()
+
+    private static let loader: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 3
+        return queue
+    }()
+
+    /// Pixels along the longer side that the sharpest screen can show of it.
+    private static func pixelsNeeded(for size: NSSize, width: CGFloat?) -> Int {
+        guard size.width > 0, size.height > 0 else { return .max / 8 }
+        let screens = NSScreen.screens
+        let widest = screens.map(\.frame.width).max() ?? 1920, density = max(2, screens.map(\.backingScaleFactor).max() ?? 2)
+        let shown = min(widest, width ?? min(size.width, size.width * maxHeight / size.height))
+        return Int((max(shown, shown * size.height / size.width) * density).rounded(.up))
+    }
+
+    private static func downsampled(_ url: URL, pixels: Int, size: NSSize) -> NSImage? {
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary
+        return CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            .flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options) }.map {
+                let rep = NSBitmapImageRep(cgImage: $0)
+                rep.size = size
+                let image = NSImage(size: size)
+                image.addRepresentation(rep)
+                return image
+            }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -146,7 +212,8 @@ final class NoteImage: NSTextAttachment {
 
     override func attachmentBounds(for attributes: [NSAttributedString.Key: Any], location: NSTextLocation,
                                    textContainer: NSTextContainer?, proposedLineFragment: CGRect, position: CGPoint) -> CGRect {
-        guard let size = image?.size, size.width > 0, size.height > 0 else { return .zero }
+        let size = fullSize
+        guard size.width > 0, size.height > 0 else { return .zero }
         let available = max(Self.minWidth, (textContainer?.size.width ?? proposedLineFragment.width) - 2 * (textContainer?.lineFragmentPadding ?? 0))
         let scale = width.map { min(max($0, Self.minWidth), available) / size.width }
             ?? min(1, available / size.width, Self.maxHeight / size.height)

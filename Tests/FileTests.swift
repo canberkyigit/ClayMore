@@ -2,7 +2,7 @@ import AppKit
 
 /// Just enough of a drag for the drop handlers: a pasteboard.
 final class FakeDrag: NSObject, NSDraggingInfo {
-    let draggingPasteboard = NSPasteboard(name: .init("ClayMoreTests"))
+    let draggingPasteboard = NSPasteboard(name: .init("ClayMoreTests-\(ProcessInfo.processInfo.processIdentifier)")) // suites run side by side
     let draggingLocation: NSPoint
     init(_ urls: [URL], at location: NSPoint = .zero) {
         draggingLocation = location

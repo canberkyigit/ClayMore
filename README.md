@@ -42,6 +42,8 @@ To update later: `git pull && ./build.sh install`.
 - Three columns: Todo, In Progress, Done. Drag cards between them.
 - Each task has a name, an optional description, and a priority (shown as a colored stripe).
 - *Mark all done* at the top of Done moves every task there (only those the search shows, if you're searching). ⌘Z puts them back.
+- Done clears itself: tasks go to the archive after 7 days there. Turn it off in the menu: *Archive → Archive Done Tasks After 7 Days*.
+- A description with a checklist shows how much of it is done, like 3/5.
 - Archive finished work: right-click the Done column → *Archive All Done Tasks*. It's in the archive's *Tasks* tab.
 
 **Notes**
@@ -50,11 +52,12 @@ To update later: `git pull && ./build.sh install`.
 - Deleting a note (⌫ in the list, or right-click) asks nothing: it moves to the archive, and ⌘Z brings it back.
 - Pin notes to the top of the list (right-click → *Pin to Top*).
 - Lists continue on Return: `-item`, `- item`, `* item`, `1. item`, `- [ ] item`. Return on an empty item ends the list.
+- Checklists: click the box of a `- [ ] item` line to tick it, in notes and in task descriptions. It's still plain text: `- [x] item`.
 - Links (`https://…`, `www.…`) become clickable: ⌘-click opens one, a plain click edits it like any text.
 
 **Images in notes**
 - Paste a copied image or screenshot with **⌘V**, drop one on the line you want, or right-click a line → *Insert Image…* (**⇧⌘I**). It goes below that line.
-- Large images are scaled down to fit. Point at one and drag the dot on its corner to resize it (double-click the dot for the automatic size). Double-click the image to open it full size.
+- Large images are scaled down to fit, and only loaded as large as they're shown; the file itself isn't changed. Point at one and drag the dot on its corner to resize it (double-click the dot for the automatic size). Double-click the image to open it full size.
 - The note stays plain text: images are kept in `notes/images/`, and the text refers to them as `![](images/….png)`, or `![|300](images/….png)` once resized to 300 points wide.
 
 **Files**
@@ -78,13 +81,14 @@ To update later: `git pull && ./build.sh install`.
 
 **Notes ↔ tasks**
 - Drag a note onto a column to turn it into a task (first line → name, the rest → description, images included). The note is kept.
+- Drag a card onto the note list to turn it into a note: its title becomes the first line, then an empty line and the description. The card leaves the board; ⌘Z brings it back.
 - Select several lines, right-click → *Create N Tasks, One per Line*: each becomes a card in Todo. An image goes with the line above it.
 - Select text in a note and press **⌘T** (or right-click → *Create Task*) to add it to Todo.
 - Right-click a note → *Show in Finder*: notes are plain .txt files.
 
 **Everywhere**
 - Right-click a note or a card → *Info* shows when it was created and last edited.
-- Drag the bar between the board and the notes all the way to one side to hide that side: ClayMore becomes just a notes app, or just a board. Drag in from the same window edge, or click there, to bring it back; a glowing line marks the hidden side, blue on the left for the board and red on the right for the notes. ⌘N / ⌘B and ⇧⌘N / ⌘J also bring back the side they need.
+- Drag the bar between the board and the notes all the way to one side to hide that side: ClayMore becomes just a notes app, or just a board. Drag in from the same window edge, or click there, to bring it back; a glowing line marks the hidden side, blue on the left for the board and red on the right for the notes. With both open, a purple one runs between them. ⌘N / ⌘B and ⇧⌘N / ⌘J also bring back the side they need.
 - **⌃⌥C** brings ClayMore to the front from any app — or hides it.
 - **Search** at the top filters notes (title and text) and cards as you type. It ignores case and accents, so `isik` finds “Işık”. ↩ opens the first matching note, ↓ jumps to the results, esc clears. **⌥⌘F** jumps there.
 - Every time the window opens, the cursor is in your note, ready to type. After you close the window or quit, it opens on a fresh note; the previous one is saved in the list.
@@ -147,4 +151,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `recovery`, `files`, `images`, `archive`, `click`, `workspaces`) runs in its own process; the last five launch the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `recovery`, `checklists`, `board`, `speed`, `files`, `images`, `archive`, `click`, `workspaces`) runs in its own process; the last five launch the full app, so its window flashes up and takes focus for a moment.

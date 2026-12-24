@@ -27,7 +27,6 @@ enum Theme {
     static let cardBorder = NSColor.dynamic(light: 0xDADAE0, dark: 0x32333A)
     /// Note editor panel: white paper in light mode, a column-like panel in dark mode.
     static let notesBG = NSColor.dynamic(light: 0xFFFFFF, dark: 0x1B1C20)
-    static let divider = NSColor.dynamic(light: 0xD2D2D8, dark: 0x34353C)
 
     static let accents: [NSColor] = [
         NSColor(hex: 0x5B8DEF), // Todo

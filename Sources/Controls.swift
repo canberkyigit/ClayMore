@@ -69,10 +69,7 @@ final class SearchBox: FlippedView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         field.configureBare(font: .systemFont(ofSize: 13))
-        field.placeholderAttributedString = NSAttributedString(string: "Search", attributes: [
-            .font: NSFont.systemFont(ofSize: 13),
-            .foregroundColor: NSColor.placeholderTextColor,
-        ])
+        field.setAccessibilityLabel("Search")
         field.onFocusChange = { [weak self] in self?.focused = $0 }
         addSubview(field)
 

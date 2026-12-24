@@ -99,6 +99,17 @@ func workspaceTests() {
     delegate.switchWorkspace(to: main)
     pump()
 
+    // A search typed before the notes have been read fills in by itself.
+    store.prepareSearch(after: 0.1)
+    delegate.setSearch("fabrica")
+    let early = notes.hasMatch
+    pump(0.5)
+    check("an early search completes once the notes are read", notes.hasMatch && !store.isPreparingSearch, early)
+    store.prepareSearch(after: 5)
+    _ = delegate.control(NSControl(), textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+    check("↩ doesn't have to wait for that", notes.textView.string.contains("Lisbon"))
+    delegate.setSearch("")
+
     // Menu.
     let menu = NSMenu()
     delegate.menuNeedsUpdate(menu)

@@ -200,6 +200,79 @@ final class EditorTextView: NSTextView {
         return [index, index - 1].first { imageFrame(at: $0)?.insetBy(dx: -margin, dy: -margin).contains(point) == true }
     }
 
+    private var watchesImages = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard !watchesImages else { return }
+        watchesImages = true
+        NotificationCenter.default.addObserver(self, selector: #selector(imageLoaded(_:)), name: NoteImage.didLoad, object: nil)
+    }
+
+    /// Draws an image that has just been loaded, if it's in this text.
+    @objc private func imageLoaded(_ notification: Notification) {
+        guard let storage = textStorage, let loaded = notification.object as? NoteImage else { return }
+        var ranges: [NSRange] = []
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if value as? NoteImage === loaded { ranges.append(range) }
+        }
+        for range in ranges { storage.edited(.editedAttributes, range: range, changeInLength: 0) }
+    }
+
+    // MARK: Checklists
+
+    /// The checklist box under a point.
+    private func checkbox(at point: NSPoint) -> (box: NSRange, done: Bool)? {
+        guard isEditable, let window else { return nil }
+        let text = string as NSString
+        let start = text.lineRange(for: NSRange(location: min(characterIndexForInsertion(at: point), text.length), length: 0)).location
+        // The box is at the start of the line, however long that is.
+        let head = text.substring(with: NSRange(location: start, length: min(60, text.length - start)))
+        let line = head.prefix { !$0.isNewline }
+        guard let found = Checklist.items(in: String(line)).first else { return nil }
+        let box = NSRange(location: start + found.box.location, length: found.box.length)
+        let rect = convert(window.convertFromScreen(firstRect(forCharacterRange: box, actualRange: nil)), from: nil)
+        guard rect.insetBy(dx: -3, dy: -2).contains(point) else { return nil }
+        return (box, found.done)
+    }
+
+    /// Ticks or unticks the box under a point. The cursor stays where it is.
+    func toggleChecklistItem(at point: NSPoint) -> Bool {
+        guard let item = checkbox(at: point) else { return false }
+        let selection = selectedRange()
+        breakUndoCoalescing()
+        replace(NSRange(location: item.box.location + 1, length: 1), with: NSAttributedString(string: item.done ? " " : "x", attributes: baseAttributes))
+        setSelectedRange(selection)
+        undoManager?.setActionName(item.done ? "Uncheck" : "Check")
+        styleChecklists(in: (string as NSString).lineRange(for: item.box))
+        return true
+    }
+
+    /// Colors the boxes and strikes out what's done, in whole lines.
+    func styleChecklists(in range: NSRange? = nil) {
+        guard let storage = textStorage else { return }
+        let range = range ?? NSRange(location: 0, length: storage.length)
+        let items = Checklist.items(in: storage.string, range: range)
+        var old: [NSRange] = []
+        storage.enumerateAttribute(.claymoreChecklist, in: range) { value, range, _ in if value != nil { old.append(range) } }
+        guard !items.isEmpty || !old.isEmpty else { return }
+        storage.beginEditing()
+        for range in old {
+            storage.removeAttribute(.claymoreChecklist, range: range)
+            storage.removeAttribute(.strikethroughStyle, range: range)
+            storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range)
+        }
+        for item in items {
+            storage.addAttribute(.claymoreChecklist, value: true, range: item.line)
+            if item.done {
+                storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.secondaryLabelColor],
+                                      range: item.text)
+            }
+            storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: item.box)
+        }
+        storage.endEditing()
+    }
+
     // MARK: Resizing images
 
     private lazy var resizeHandle: ResizeHandle = {
@@ -270,7 +343,9 @@ final class EditorTextView: NSTextView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        updateResizeHandle(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        updateResizeHandle(at: point)
+        if checkbox(at: point) != nil { NSCursor.pointingHand.set() }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -289,8 +364,10 @@ final class EditorTextView: NSTextView {
         if handleIndex != nil { updateResizeHandle(at: nil) }
     }
 
-    /// Double-clicking an image opens it full size.
+    /// A click on a checklist's box ticks it; double-clicking an image opens it full size.
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.isDisjoint(with: [.shift, .command, .control, .option]),
+           toggleChecklistItem(at: convert(event.locationInWindow, from: nil)) { return }
         if event.clickCount == 2, let image = imageIndex(at: convert(event.locationInWindow, from: nil)).flatMap(image(at:)) {
             NSWorkspace.shared.open(Store.shared.imageURL(image.name))
         } else {
@@ -338,7 +415,7 @@ final class EditorTextView: NSTextView {
     override func copy(_ sender: Any?) {
         let range = selectedRange()
         guard range.length == 1, let image = textStorage?.attribute(.attachment, at: range.location, effectiveRange: nil) as? NoteImage,
-              let tiff = image.image?.tiffRepresentation,
+              let tiff = NSImage(contentsOf: Store.shared.imageURL(image.name))?.tiffRepresentation, // all of it, not what's shown
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
             super.copy(sender)
             return

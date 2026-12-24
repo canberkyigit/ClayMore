@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self?.board.createTasks(tasks)
             self?.split.showBoard()
         }
+        notes.onBoardChanged = { [weak self] column in self?.board.columns[column].reload() }
         // Anything new is shown, even if it wouldn't match the current search.
         notes.onNewNote = { [weak self] in self?.setSearch("") }
         board.onAdd = { [weak self] in self?.setSearch("") }
@@ -90,7 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else {
             window.makeKeyAndOrderFront(nil)
         }
+        NotificationCenter.default.addObserver(forName: Store.searchDidBecomeReady, object: nil, queue: nil) { [weak self] note in
+            if Search.isActive, note.object as? Store === Store.shared { self?.notes.applySearch() }
+        }
         Store.shared.removeUnusedImages()
+        Store.shared.prepareSearch(after: 0.3)
+        DispatchQueue.main.async { [weak self] in self?.archiveOldDone() }
         if !filesToOpen.isEmpty { openFiles(filesToOpen) }
         HotKey.register { [weak self] in self?.toggleWindow() }
 
@@ -104,6 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showWindowReadyToType()
         return false
+    }
+
+    // The app stays open for days, so launch alone isn't enough.
+    func applicationDidBecomeActive(_ notification: Notification) { archiveOldDone() }
+
+    private func archiveOldDone() {
+        // Not under an open editor, which may be on one of them.
+        if board?.isEditing == false { Store.shared.archiveOldDone() }
     }
 
     func applicationDidResignActive(_ notification: Notification) { flush() }
@@ -253,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
             if archiveOpen { window.makeFirstResponder(archiveView.list); return true }
             guard Search.isActive else { return false }
+            if Store.shared.isPreparingSearch { notes.applySearch(complete: true) }
             // A visible side comes first; a hidden one opens only if that's where the match is.
             if split.notesHidden && board.focusFirstMatch() { return true }
             if notes.hasMatch {
@@ -289,6 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         switch item.action {
         case #selector(toggleLaunchAtLogin(_:)):
             item.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        case #selector(toggleArchivesOldDone(_:)):
+            item.state = Store.archivesOldDone ? .on : .off
         case #selector(createTaskFromSelection(_:)):
             return notes.canCreateTaskFromSelection
         case #selector(archiveDoneTasks(_:)):
@@ -340,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Store.open(workspace)
         board.loadStore(leaving: old)
         notes.loadStore()
+        archiveOldDone()
         if archiveBuilt { archiveView.show(.notes) }
         // Undoing something from the other workspace would put it in this one.
         window.undoManager?.removeAllActions()
@@ -434,6 +452,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func archiveDoneTasks(_ sender: Any?) { board.archiveDone() }
+
+    @objc func toggleArchivesOldDone(_ sender: Any?) {
+        Store.archivesOldDone.toggle()
+        archiveOldDone()
+    }
 
     @objc func createTaskFromSelection(_ sender: Any?) { notes.createTaskFromSelection() }
 

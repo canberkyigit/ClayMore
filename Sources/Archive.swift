@@ -214,6 +214,7 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
             if task.detail.isEmpty { attributes[.foregroundColor] = NSColor.tertiaryLabelColor }
         }
         textView.textStorage?.setAttributedString(Images.render(text, attributes))
+        textView.styleChecklists()
         textView.scroll(.zero)
     }
 

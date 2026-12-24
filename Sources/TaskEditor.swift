@@ -44,6 +44,7 @@ final class TaskEditor: NSViewController, NSPopoverDelegate, NSTextFieldDelegate
         tv.baseAttributes = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
         tv.typingAttributes = tv.baseAttributes
         tv.textStorage?.setAttributedString(Images.render(task.detail, tv.baseAttributes))
+        tv.styleChecklists()
         tv.onDropFiles = { [weak self] urls, index in
             let (names, errors) = Images.addAll(urls.filter(Images.isImage))
             self?.detailView.insertImages(names, at: index)
@@ -78,7 +79,11 @@ final class TaskEditor: NSViewController, NSPopoverDelegate, NSTextFieldDelegate
         preferredContentSize = view.frame.size
     }
 
-    func textDidChange(_ notification: Notification) { fitDetail() }
+    func textDidChange(_ notification: Notification) {
+        fitDetail()
+        detailView.styleChecklists()
+        detailView.typingAttributes = detailView.baseAttributes
+    }
 
     override func viewDidAppear() {
         super.viewDidAppear()

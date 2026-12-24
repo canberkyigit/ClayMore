@@ -54,7 +54,21 @@ final class CardView: NSTableCellView {
         max(40, rowWidth - 2 * marginX - 2 * padX)
     }
 
+    private static let progressGap: CGFloat = 7
+    private static let progressLine: CGFloat = 14
+
+    /// Heights already worked out, with what they were for. Measuring text is most of the work of reloading a column.
+    private static var heights: [UUID: (title: String, detail: String, width: CGFloat, height: CGFloat)] = [:]
+
     static func height(for t: TaskItem, width: CGFloat) -> CGFloat {
+        if let known = heights[t.id], known.width == width, known.title == t.title, known.detail == t.detail { return known.height }
+        if heights.count > 5000 { heights = [:] } // deleted tasks, other workspaces
+        let height = measuredHeight(for: t, width: width)
+        heights[t.id] = (t.title, t.detail, width, height)
+        return height
+    }
+
+    static func measuredHeight(for t: TaskItem, width: CGFloat) -> CGFloat {
         let w = textWidth(width)
         var h = 2 * marginY + 2 * padY
             + measure(displayTitle(t), font: titleFont, width: w, line: titleLine, maxLines: maxTitleLines)
@@ -62,6 +76,7 @@ final class CardView: NSTableCellView {
         if !text.isEmpty {
             h += 2 * dividerPad + 1 + measure(text, font: detailFont, width: w, line: detailLine, maxLines: maxDetailLines)
         }
+        if Checklist.progress(in: t.detail) != nil { h += progressGap + progressLine }
         if !Images.names(in: t.detail).isEmpty { h += imageGap + imageHeight(w) }
         return ceil(h)
     }
@@ -93,10 +108,28 @@ final class CardView: NSTableCellView {
         y += th
         let text = Self.text(task)
         if !text.isEmpty { y = drawText(text, x: x, y: y, width: w) }
+        if let progress = Checklist.progress(in: task.detail) {
+            drawProgress(progress, at: NSPoint(x: x, y: y + Self.progressGap))
+            y += Self.progressGap + Self.progressLine
+        }
         let images = Images.names(in: task.detail)
         if !images.isEmpty {
             drawImages(images, in: NSRect(x: x, y: y + Self.imageGap, width: w, height: Self.imageHeight(w)))
         }
+    }
+
+    /// "☑ 3/5": how much of the description's checklist is done. Green once it all is.
+    private func drawProgress(_ progress: (done: Int, total: Int), at origin: NSPoint) {
+        let color = progress.done == progress.total ? Theme.accents[2] : NSColor.secondaryLabelColor
+        let icon = NSImage(systemSymbolName: progress.done == progress.total ? "checkmark.square.fill" : "checkmark.square", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+                .applying(NSImage.SymbolConfiguration(paletteColors: progress.done == progress.total ? [.white, color] : [color])))
+        let size = icon?.size ?? .zero
+        icon?.draw(in: NSRect(x: origin.x, y: origin.y + floor((Self.progressLine - size.height) / 2), width: size.width, height: size.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        ("\(progress.done)/\(progress.total)" as NSString).draw(at: NSPoint(x: origin.x + size.width + 5, y: origin.y), withAttributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: color,
+        ])
     }
 
     /// The hairline and the description under it; returns where they end.

@@ -70,6 +70,8 @@ enum MainMenu {
         submenu("Archive", [
             item("Show Archive", #selector(AppDelegate.toggleArchive(_:)), "a", [.command, .shift]),
             item("Archive Done Tasks", #selector(AppDelegate.archiveDoneTasks(_:))),
+            .separator(),
+            item("Archive Done Tasks After \(Store.doneDays) Days", #selector(AppDelegate.toggleArchivesOldDone(_:))),
         ])
 
         // Filled in when it opens, and when a shortcut is looked up.

@@ -15,6 +15,8 @@ struct TaskItem: Codable {
     var created: Date? = Date()
     /// Last change to the title, description or priority; nil if there hasn't been one.
     var edited: Date?
+    /// When it was put in Done; nil in the other columns, and in boards from before this was kept.
+    var done: Date?
 }
 
 extension TaskItem {
@@ -27,6 +29,7 @@ extension TaskItem {
         priority = (try? c.decodeIfPresent(Priority.self, forKey: .priority)) ?? .none
         created = try c.decodeIfPresent(Date.self, forKey: .created)
         edited = try c.decodeIfPresent(Date.self, forKey: .edited)
+        done = try c.decodeIfPresent(Date.self, forKey: .done)
     }
 }
 
@@ -98,8 +101,10 @@ final class Store {
     private var pendingBoardSave: DispatchWorkItem?
     /// The index differs from disk only in modification dates; written on the next flush.
     private var notesIndexDirty = false
-    /// Folded note text for search; built on the first search (never at launch), then kept current on save.
+    /// Folded note text for search; read in the background after launch (see `prepareSearch`), then kept current on save.
     private var searchTexts: [UUID: String]?
+    /// Folded text of tasks, with what it was made from.
+    private var taskSearchTexts: [UUID: (title: String, detail: String, folded: String)] = [:]
 
     /// Opens another workspace. Everything unsaved on screen must have been handed to the store before.
     static func open(_ workspace: Workspace) {
@@ -108,6 +113,7 @@ final class Store {
         Workspaces.shared.setCurrent(workspace)
         shared = Store(workspace: workspace.id)
         shared.removeUnusedImages()
+        shared.prepareSearch(after: 0.05)
     }
 
     /// Reads a workspace from disk. Besides `shared`, only for moving things into one that isn't open.
@@ -195,13 +201,15 @@ final class Store {
 
     @discardableResult
     func add(_ title: String, to column: Int) -> TaskItem {
-        let task = TaskItem(title: title)
+        let task = TaskItem(title: title, done: column == 2 ? Date() : nil)
         columns[column].insert(task, at: 0)
         boardChanged()
         return task
     }
 
     func insert(_ task: TaskItem, column: Int, row: Int) {
+        var task = task
+        task.done = column == 2 ? Date() : nil
         columns[column].insert(task, at: min(row, columns[column].count))
         boardChanged()
     }
@@ -219,14 +227,16 @@ final class Store {
         let tasks = [1, 0].flatMap { c in columns[c].filter { ids.contains($0.id) } }
         guard !tasks.isEmpty else { return }
         for c in 0..<2 { columns[c].removeAll { ids.contains($0.id) } }
-        columns[2].insert(contentsOf: tasks, at: 0)
+        let now = Date()
+        columns[2].insert(contentsOf: tasks.map { var task = $0; task.done = now; return task }, at: 0)
         boardChanged()
     }
 
     /// Returns the source column and the final row in the destination column.
     func move(_ id: UUID, to column: Int, row: Int) -> (from: Int, row: Int)? {
         guard let src = locate(id) else { return nil }
-        let task = columns[src.column].remove(at: src.row)
+        var task = columns[src.column].remove(at: src.row)
+        if src.column != column { task.done = column == 2 ? Date() : nil }
         var dst = row
         if src.column == column && src.row < dst { dst -= 1 }
         dst = max(0, min(dst, columns[column].count))
@@ -426,6 +436,74 @@ final class Store {
         return text
     }
 
+    static let searchDidBecomeReady = Notification.Name("ClayMoreSearchDidBecomeReady")
+    /// Notes are still being read for the search; `loadedSearchText` doesn't have all of them yet.
+    private(set) var isPreparingSearch = false
+
+    /// Reads every note for the search in the background, so that typing in the search box never waits for that.
+    func prepareSearch(after delay: Double) {
+        isPreparingSearch = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.startPreparingSearch() }
+    }
+
+    private func startPreparingSearch() {
+        // From here on, saving a note adds its text, and what's read below never replaces that. Saves from before may
+        // still be on their way to disk, so the reading starts behind them.
+        let known = searchTexts ?? [:]
+        searchTexts = known
+        let files = notes.map(\.id).filter { known[$0] == nil }.map { ($0, noteURL($0)) }
+        io.async { [weak self] in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let texts = Self.readSearchTexts(files)
+                DispatchQueue.main.async { self?.searchPrepared(texts) }
+            }
+        }
+    }
+
+    private func searchPrepared(_ texts: [UUID: String]) {
+        let current = Set(notes.map(\.id)) // some may have been deleted meanwhile
+        searchTexts?.merge(texts.filter { current.contains($0.key) }) { saved, _ in saved }
+        isPreparingSearch = false
+        NotificationCenter.default.post(name: Self.searchDidBecomeReady, object: self)
+    }
+
+    /// A note's text folded for `Search`, or nil while that's still being read.
+    func loadedSearchText(ofNote id: UUID) -> String? {
+        isPreparingSearch ? searchTexts?[id] : searchText(ofNote: id)
+    }
+
+    /// Folding is most of the work, so it's spread over the cores.
+    private static func readSearchTexts(_ files: [(UUID, URL)]) -> [UUID: String] {
+        var texts: [UUID: String] = [:]
+        let lock = NSLock(), batch = 32
+        DispatchQueue.concurrentPerform(iterations: (files.count + batch - 1) / batch) { n in
+            autoreleasepool {
+                var some: [UUID: String] = [:]
+                for (id, url) in files[(n * batch)..<min(files.count, (n + 1) * batch)] {
+                    // A huge opened file is read when it's searched, rather than kept in memory just in case.
+                    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 2_000_000,
+                          let data = try? Data(contentsOf: url) else { continue }
+                    some[id] = Search.fold(Images.strip(String(decoding: data, as: UTF8.self)))
+                }
+                lock.withLock { texts.merge(some) { $1 } }
+            }
+        }
+        return texts
+    }
+
+    /// A task's title and description, folded for `Search`.
+    func searchText(of task: TaskItem) -> String {
+        if let known = taskSearchTexts[task.id], known.title == task.title, known.detail == task.detail { return known.folded }
+        let folded = Search.fold(task.title + "\n" + Images.strip(task.detail))
+        taskSearchTexts[task.id] = (task.title, task.detail, folded)
+        return folded
+    }
+
+    /// A task as a note: its title, an empty line, its description. The opposite of `taskParts`.
+    static func noteText(fromTask task: TaskItem) -> String {
+        [task.title, task.detail].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     /// Splits a note into a task: its title line and everything after it.
     static func taskParts(fromNote text: String) -> (title: String, detail: String) {
         var lines = text.components(separatedBy: .newlines)
@@ -512,6 +590,30 @@ final class Store {
         let now = Date()
         setArchive(done.map { ArchivedTask(task: $0, archived: now) } + archive)
         return done.count
+    }
+
+    /// Tasks stay in Done this long.
+    static let doneDays = 7
+    static var archivesOldDone: Bool {
+        get { !UserDefaults.standard.bool(forKey: "KeepDoneTasks") }
+        set { UserDefaults.standard.set(!newValue, forKey: "KeepDoneTasks") }
+    }
+
+    /// Moves tasks that have been in Done for a week to the archive. Returns how many.
+    @discardableResult
+    func archiveOldDone(now: Date = Date()) -> Int {
+        // From before the date was kept: their week starts now.
+        let undated = columns[2].indices.filter { columns[2][$0].done == nil }
+        for i in undated { columns[2][i].done = now }
+        if !undated.isEmpty { boardChanged() }
+        guard Self.archivesOldDone else { return 0 }
+        let limit = now.addingTimeInterval(-Double(Self.doneDays) * 86_400)
+        let old = columns[2].filter { $0.done.map { $0 <= limit } == true }
+        guard !old.isEmpty else { return 0 }
+        columns[2].removeAll { $0.done.map { $0 <= limit } == true }
+        boardChanged()
+        setArchive(old.map { ArchivedTask(task: $0, archived: now) } + archive)
+        return old.count
     }
 
     /// Moves a deleted task to the archive.

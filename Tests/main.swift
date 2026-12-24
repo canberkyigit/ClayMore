@@ -18,6 +18,9 @@ let suites: [String: (sampleData: Bool, run: () -> Void)] = [
     "click": (true, clickTests),
     "workspaces": (true, workspaceTests),
     "recovery": (true, workspaceRecoveryTests),
+    "checklists": (true, checklistTests),
+    "board": (true, boardTests),
+    "speed": (true, speedTests),
 ]
 let name = CommandLine.arguments.dropFirst().first ?? ""
 guard let suite = suites[name], let dir = ProcessInfo.processInfo.environment["CLAYMORE_DATA_DIR"] else {

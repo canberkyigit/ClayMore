@@ -16,6 +16,10 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     var onCreateTask: ((String) -> Void)?
     /// Called with a task for each selected line.
     var onCreateTasks: (([TaskItem]) -> Void)?
+    /// Called with the column a task was taken from, or put back in.
+    var onBoardChanged: ((Int) -> Void)?
+    /// A task is being dragged over the list.
+    private var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
     /// Called before a new note is shown, so an active search doesn't hide it.
     var onNewNote: (() -> Void)?
     private var currentID = UUID()
@@ -89,6 +93,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         editorScroll.layer?.masksToBounds = true
         addSubview(editorScroll)
         addSubview(boardGlow)
+        registerForDraggedTypes([.claymoreTask])
 
         resizeSubviews(withOldSize: .zero)
 
@@ -148,6 +153,12 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         dirtyRect.fill()
         Theme.columnBG.setFill()
         NSBezierPath(roundedRect: listPanel, xRadius: 12, yRadius: 12).fill()
+        if isDropTarget {
+            NSColor.controlAccentColor.setStroke()
+            let outline = NSBezierPath(roundedRect: listPanel.insetBy(dx: 1, dy: 1), xRadius: 11, yRadius: 11)
+            outline.lineWidth = 2
+            outline.stroke()
+        }
         Theme.notesBG.setFill()
         NSBezierPath(roundedRect: editorPanel, xRadius: 12, yRadius: 12).fill()
     }
@@ -288,13 +299,14 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     /// Hides the notes the search doesn't match (title or text), and the open note while it's blank:
     /// a fresh note joins the list when it is first saved with a title. The open note stays in the editor either way.
-    func applySearch() {
+    /// While the notes are still being read (just after launch) it goes by their titles, unless it has to be `complete`.
+    func applySearch(complete: Bool = false) {
         // Row indexes below must match the store's; a reload re-applies the search.
         guard list.numberOfRows == notes.count else { reloadList(); return }
         let blank = editorIsEmpty
         let hidden = IndexSet(notes.indices.filter { row in
             let id = notes[row].id
-            return (id == currentID && blank) || (Search.isActive && !matchesSearch(notes[row]))
+            return (id == currentID && blank) || (Search.isActive && !matchesSearch(notes[row], complete: complete))
         })
         let current = list.hiddenRowIndexes
         guard hidden != current else { return }
@@ -304,9 +316,11 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         syncingSelection = false
     }
 
-    private func matchesSearch(_ meta: NoteMeta) -> Bool {
+    private func matchesSearch(_ meta: NoteMeta, complete: Bool) -> Bool {
         // The open note may have unsaved edits. A file's name isn't part of its text.
-        let text = meta.id == currentID ? Search.fold(textView.string) : Store.shared.searchText(ofNote: meta.id)
+        let text = if meta.id == currentID { Search.fold(textView.string) } else if complete { Store.shared.searchText(ofNote: meta.id) } else {
+            Store.shared.loadedSearchText(ofNote: meta.id) ?? Search.fold(meta.title)
+        }
         return Search.matches(folded: meta.file == nil ? text : Search.fold(meta.title) + "\n" + text)
     }
 
@@ -368,6 +382,64 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
             WorkspaceMenu.showMoveError(to: workspace, in: window)
             return
         }
+        discard(id)
+    }
+
+    // MARK: - Task → note
+
+    // A card dropped anywhere on the list panel becomes a note.
+    private func canTake(_ info: NSDraggingInfo) -> Bool {
+        info.draggingPasteboard.availableType(from: [.claymoreTask]) != nil
+            && listPanel.contains(convert(info.draggingLocation, from: nil))
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isDropTarget = canTake(sender)
+        return isDropTarget ? .move : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { isDropTarget = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { isDropTarget = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDropTarget = false
+        guard canTake(sender), let id = sender.draggingPasteboard.string(forType: .claymoreTask).flatMap(UUID.init(uuidString:)) else { return false }
+        return makeNote(fromTask: id)
+    }
+
+    /// Turns a task into a note, which opens. ⌘Z turns it back.
+    @discardableResult
+    func makeNote(fromTask id: UUID) -> Bool {
+        guard let (c, r) = Store.shared.locate(id) else { return false }
+        let task = Store.shared.columns[c][r], text = Store.noteText(fromTask: task)
+        guard !text.isEmpty else { NSSound.beep(); return false }
+        onNewNote?()
+        flush(reload: false)
+        // The note is on disk before the task goes.
+        let meta = NoteMeta(title: Store.title(from: text))
+        Store.shared.addNote(meta, text: text, at: 0)
+        Store.shared.remove(column: c, row: r)
+        onBoardChanged?(c)
+        open(meta.id)
+        reloadList()
+
+        undoManager?.registerUndo(withTarget: self) { view in
+            guard Store.shared.locate(id) == nil else { return }
+            Store.shared.insert(task, column: c, row: r)
+            view.onBoardChanged?(c)
+            // A note that's been written in since is kept as well.
+            if view.latestText(of: meta.id) == text { view.discard(meta.id) }
+        }
+        undoManager?.setActionName("Turn into Note")
+        return true
+    }
+
+    /// Removes a note for good, without the archive.
+    private func discard(_ id: UUID) {
+        guard notes.contains(where: { $0.id == id }) else { return }
+        let wasCurrent = id == currentID
         if wasCurrent {
             pendingSave?.cancel()
             pendingSave = nil
@@ -514,7 +586,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         linkScanTail = min(linkScanTail, textStorage.length - NSMaxRange(editedRange))
     }
 
-    /// Makes URLs clickable; plain-text views don't detect links on their own.
+    /// Makes URLs clickable, which plain-text views don't on their own, and styles checklists.
     /// Only rescans the paragraphs edited since the last call, so long notes stay smooth.
     private func detectLinks() {
         guard let storage = textView.textStorage, let detector = Self.linkDetector, linkScanStart != .max else { return }
@@ -525,8 +597,9 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         linkScanTail = .max
         // URLs never span lines, so the edited paragraphs are all that can change.
         let range = text.paragraphRange(for: NSRange(location: start, length: end - start))
-        // Skip the detector (and the relayout) when there's nothing that could be or was a link.
         guard range.length < 1_000_000 else { return } // a huge opened file: not worth the wait
+        textView.styleChecklists(in: range)
+        // Skip the detector (and the relayout) when there's nothing that could be or was a link.
         let paragraphs = text.substring(with: range).lowercased()
         let mayHaveLinks = paragraphs.contains("://") || paragraphs.contains("www.") || paragraphs.contains("@")
         var hadLinks = false

@@ -3,13 +3,8 @@ import AppKit
 final class BoardView: FlippedView {
     private(set) var columns: [ColumnView] = []
     private var popover: NSPopover?
-    /// Off while the notes are hidden: there's nothing to separate.
-    var showsSeparator = true {
-        didSet {
-            needsDisplay = true
-            notesGlow.isHidden = showsSeparator
-        }
-    }
+    /// On while the notes are hidden.
+    var showsNotesGlow = false { didSet { notesGlow.isHidden = !showsNotesGlow } }
     private let notesGlow = EdgeGlow(color: .systemRed, toolTip: "Show the notes")
 
     override init(frame: NSRect) {
@@ -48,13 +43,11 @@ final class BoardView: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         Theme.windowBG.setFill()
         dirtyRect.fill()
-        guard showsSeparator else { return }
-        // Board | Notes separator, right next to the (invisible) split divider, spanning the panels only.
-        Theme.divider.setFill()
-        NSRect(x: bounds.maxX - 1, y: Theme.topInset, width: 1, height: max(0, bounds.height - Theme.topInset - 12)).fill()
     }
 
     // MARK: - Workspaces
+
+    var isEditing: Bool { popover != nil }
 
     /// Saves and closes the task being edited, if any.
     func closeEditor() { popover?.close() }
@@ -108,9 +101,13 @@ final class BoardView: FlippedView {
     // MARK: - Mutations
 
     func moveTask(_ id: UUID, to column: Int, row: Int) {
-        guard let result = Store.shared.move(id, to: column, row: row) else { return }
-        columns[result.from].reload()
-        if result.from != column { columns[column].reload() }
+        guard let old = Store.shared.locate(id), let result = Store.shared.move(id, to: column, row: row) else { return }
+        if old.column == column {
+            columns[column].rowMoved(from: old.row, to: result.row)
+        } else {
+            columns[old.column].rowRemoved(old.row)
+            columns[column].rowInserted(result.row)
+        }
         columns[column].select(row: result.row, focus: true)
     }
 
@@ -209,7 +206,7 @@ final class BoardView: FlippedView {
         guard let (c, r) = Store.shared.locate(id) else { return }
         let task = Store.shared.columns[c][r]
         _ = Store.shared.update(id, title: task.title, detail: detail, priority: task.priority)
-        columns[c].reload()
+        columns[c].rowChanged(r)
         columns[c].select(row: r, focus: false)
     }
 
@@ -253,8 +250,8 @@ final class BoardView: FlippedView {
 
         let editor = TaskEditor(task: Store.shared.columns[c][row], focusDetail: focusDetail)
         editor.onCommit = { [weak self] id, title, detail, priority in
-            if let changed = Store.shared.update(id, title: title, detail: detail, priority: priority) {
-                self?.columns[changed].reload()
+            if Store.shared.update(id, title: title, detail: detail, priority: priority) != nil, let (c, r) = Store.shared.locate(id) {
+                self?.columns[c].rowChanged(r)
             }
         }
         editor.onClose = { [weak self] in self?.popover = nil }

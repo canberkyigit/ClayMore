@@ -10,6 +10,8 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     /// Divider position while both sides were last visible.
     private var lastPosition: CGFloat?
     private var hiddenPanes = (board: false, notes: false)
+    /// On the divider while both sides are open. A layer, as a split view takes any subview for another side.
+    let dividerGlow = GlowLine()
 
     private static let minBoard: CGFloat = 480
     private static let minNotes: CGFloat = 420 // note list + a usable editor
@@ -31,14 +33,18 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
         addSubview(board)
         addSubview(notes)
         autosaveName = "ClayMoreSplit"
+        wantsLayer = true
+        dividerGlow.zPosition = 1 // over both sides
+        layer?.addSublayer(dividerGlow)
+        viewDidChangeEffectiveAppearance()
         panesMayHaveChanged()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     // Layer-backed split views draw the divider themselves (drawDivider isn't called), so keep it
-    // invisible and let BoardView draw a separator limited to the panels' height.
-    override var dividerColor: NSColor { Theme.windowBG }
+    // invisible: `dividerGlow` shows where it is, limited to the panels' height.
+    override var dividerColor: NSColor { .clear }
 
     func showBoard() { if boardHidden { showBoth() } }
     func showNotes() { if notesHidden { showBoth() } }
@@ -48,12 +54,27 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
         slide(to: max(Self.minBoard, min(position, bounds.width - Self.minNotes)), fromRest: true)
     }
 
+    private func placeDividerGlow() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dividerGlow.isHidden = boardHidden || notesHidden
+        dividerGlow.frame = NSRect(x: board.frame.maxX + (dividerThickness - GlowLine.width) / 2, y: Theme.topInset,
+                                   width: GlowLine.width, height: max(0, bounds.height - Theme.topInset - 12))
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance { dividerGlow.setColor(.systemPurple) }
+    }
+
     private func panesMayHaveChanged() {
+        placeDividerGlow()
         let now = (board: boardHidden, notes: notesHidden)
         if !now.board && !now.notes && !sliding { lastPosition = board.frame.maxX }
         guard now != hiddenPanes else { return }
         hiddenPanes = now
-        board.showsSeparator = !now.notes
+        board.showsNotesGlow = now.notes
         notes.showsBoardGlow = now.board
         window?.invalidateCursorRects(for: self)
         onPanesChanged?()
@@ -188,11 +209,36 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
     }
 }
 
+/// A thin line of light, fading out at both ends.
+final class GlowLine: CAGradientLayer {
+    static let width: CGFloat = 3
+
+    override init() {
+        super.init()
+        cornerRadius = 1.5
+        locations = [0, 0.15, 0.85, 1]
+        shadowOffset = .zero
+        shadowRadius = 5
+        shadowOpacity = 1
+        opacity = 0.8
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Layers don't follow the appearance by themselves: call this again when it changes.
+    func setColor(_ color: NSColor) {
+        colors = [0, 1, 1, 0].map { color.withAlphaComponent($0).cgColor }
+        shadowColor = color.cgColor
+    }
+}
+
 /// Glowing line in the margin on the side where something is hidden: it's there, pull it out.
-/// Its color tells the modes apart: blue on the left for just notes, red on the right for just the board.
+/// Its color tells the modes apart: blue on the left for just notes, red on the right for just the board
+/// (and purple between them for both, which is `MainSplitView`'s own).
 /// Clicks and drags on it go to `MainSplitView`.
 final class EdgeGlow: NSView {
-    private let line = CAGradientLayer()
+    private let line = GlowLine()
     private let color: NSColor
 
     init(color: NSColor, toolTip: String) {
@@ -202,11 +248,6 @@ final class EdgeGlow: NSView {
         isHidden = true
         wantsLayer = true
         layer?.addSublayer(line)
-        line.cornerRadius = 1.5
-        line.locations = [0, 0.15, 0.85, 1] // fades out at both ends
-        line.shadowOffset = .zero
-        line.shadowRadius = 5
-        line.shadowOpacity = 1
         setBright(false)
     }
 
@@ -216,15 +257,14 @@ final class EdgeGlow: NSView {
 
     // Also called when the appearance or the accent color changes.
     override func updateLayer() {
-        line.colors = [0, 1, 1, 0].map { color.withAlphaComponent($0).cgColor }
-        line.shadowColor = color.cgColor
+        line.setColor(color)
     }
 
     override func layout() {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        line.frame = NSRect(x: (bounds.width - 3) / 2, y: 0, width: 3, height: bounds.height)
+        line.frame = NSRect(x: (bounds.width - GlowLine.width) / 2, y: 0, width: GlowLine.width, height: bounds.height)
         CATransaction.commit()
     }
 

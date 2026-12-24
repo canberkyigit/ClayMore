@@ -138,12 +138,36 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         applySearch()
     }
 
+    // One card changed: the others keep their views and heights.
+
+    func rowRemoved(_ row: Int) { changeRows(to: tasks.count) { table.removeRows(at: IndexSet(integer: row), withAnimation: []) } }
+    func rowInserted(_ row: Int) { changeRows(to: tasks.count) { table.insertRows(at: IndexSet(integer: row), withAnimation: []) } }
+    func rowMoved(from: Int, to: Int) { changeRows(to: tasks.count) { table.moveRow(at: from, to: to) } }
+
+    func rowChanged(_ row: Int) {
+        changeRows(to: tasks.count) {
+            table.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+        }
+    }
+
+    private func changeRows(to count: Int, _ change: () -> Void) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            table.beginUpdates()
+            change()
+            table.endUpdates()
+        }
+        // Out of step with the store, e.g. after a change from outside: start over.
+        if table.numberOfRows == count { applySearch() } else { reload() }
+    }
+
     /// Hides the cards the search doesn't match. Rows keep their indexes, so every row-based action still works.
     func applySearch() {
         // Row indexes below must match the store's; a reload re-applies the search.
         guard table.numberOfRows == tasks.count else { reload(); return }
         let hidden = Search.isActive
-            ? IndexSet(tasks.indices.filter { !Search.matches(tasks[$0].title, Images.strip(tasks[$0].detail)) })
+            ? IndexSet(tasks.indices.filter { !Search.matches(folded: Store.shared.searchText(of: tasks[$0])) })
             : IndexSet()
         let current = table.hiddenRowIndexes
         if hidden != current {

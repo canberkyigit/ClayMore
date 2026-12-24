@@ -73,7 +73,7 @@ To update later: `git pull && ./build.sh install`.
 - The search box searches the archive while it's open. Esc closes it.
 
 **Workspaces**
-- Keep work and personal things apart: each workspace has its own board, notes, search and archive. The button left of the archive shows which one is open; click it to switch, or to add, rename or delete one. **⌘1**–**⌘9** switch directly.
+- Keep work and personal things apart: each workspace has its own board, notes and archive. The button left of the archive shows which one is open; click it to switch, or to add, rename or delete one. **⌘1**–**⌘9** switch directly.
 - What you already have is the first workspace, *Main*. Rename it as you like.
 - Right-click a note or a card → *Move to Workspace*. Its images go along.
 - Deleting a workspace asks first and moves its folder to the Trash. The first one can't be deleted.
@@ -90,7 +90,7 @@ To update later: `git pull && ./build.sh install`.
 - Right-click a note or a card → *Info* shows when it was created and last edited.
 - Drag the bar between the board and the notes all the way to one side to hide that side: ClayMore becomes just a notes app, or just a board. Drag in from the same window edge, or click there, to bring it back; a glowing line marks the hidden side, blue on the left for the board and red on the right for the notes. With both open, a gold one runs between them. ⌘N / ⌘B and ⇧⌘N / ⌘J also bring back the side they need.
 - **⌃⌥C** brings ClayMore to the front from any app — or hides it.
-- **Search** at the top filters notes (title and text) and cards as you type. It ignores case and accents, so `isik` finds “Işık”. ↩ opens the first matching note, ↓ jumps to the results, esc clears. **⌥⌘F** jumps there.
+- **Search** at the top filters notes (title and text) and cards as you type. It ignores case and accents, so `isik` finds “Işık”. Each note shows the line that matches below its title. What matches in other workspaces and in the archives is listed below the notes; click it to go there. ↩ opens the first matching note, ↓ jumps to the results, esc clears. **⌥⌘F** jumps there.
 - Every time the window opens, the cursor is in your note, ready to type. After you close the window or quit, it opens on a fresh note; the previous one is saved in the list.
 - **ClayMore → Launch at Login** starts it hidden when your Mac starts, so even the first open of the day is instant.
 - Follows the system light/dark appearance.
@@ -139,6 +139,8 @@ Everything lives in `~/Library/Application Support/ClayMore/`:
 
 Notes are ordinary `.txt` files, so you can open them with any editor. Time Machine backs this folder up like the rest of your home folder.
 
+If something can't be saved, say because the disk is full, a warning stays at the bottom of the window and ClayMore keeps trying; it asks before quitting with unsaved changes. A note that can't be read is never taken for a blank one, and a list that can't be read is kept as `….unreadable-….json` instead of being written over.
+
 ## Development
 
 ```bash
@@ -151,4 +153,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `recovery`, `checklists`, `board`, `speed`, `files`, `images`, `archive`, `click`, `workspaces`) runs in its own process; the last five launch the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `recovery`, `checklists`, `board`, `speed`, `files`, `images`, `archive`, `click`, `workspaces`, `safety`, `elsewhere`) runs in its own process; the last seven launch the full app, so its window flashes up and takes focus for a moment.

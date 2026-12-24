@@ -146,6 +146,14 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         reload(select: 0)
     }
 
+    /// Shows one item, if it's still here.
+    func show(_ section: Section, selecting id: UUID) {
+        show(section)
+        let store = Store.shared
+        let row = rows.firstIndex { (section == .notes ? store.archivedNotes[$0].note.id : store.archive[$0].task.id) == id }
+        if let row { reload(select: row) } else { NSSound.beep() }
+    }
+
     @objc private func tabChanged() {
         show(Section(rawValue: tabs.selectedSegment) ?? .notes)
         window?.makeFirstResponder(list)
@@ -206,7 +214,9 @@ final class ArchiveView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         infoLabel.stringValue = info(i)
         var text = "", attributes = NotesView.textAttributes
         if section == .notes {
-            text = Store.shared.noteText(Store.shared.archivedNotes[i].note.id)
+            let saved = Store.shared.savedText(Store.shared.archivedNotes[i].note.id)
+            text = saved ?? "This note can’t be read right now. Its file is left as it is."
+            if saved == nil { attributes[.foregroundColor] = NSColor.tertiaryLabelColor }
         } else {
             let task = Store.shared.archive[i].task
             if task.priority != .none { infoLabel.stringValue += "  ·  \(task.priority.title) priority" }

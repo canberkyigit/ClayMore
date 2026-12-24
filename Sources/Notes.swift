@@ -7,9 +7,12 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private let editorScroll: NSScrollView
     private let list = NoteListTableView()
     private let listScroll = NSScrollView()
+    /// What the search found in other places, below the notes.
+    let elsewhere = ElsewhereList()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addButton = NSButton()
     private let boardGlow = EdgeGlow(color: .systemBlue, toolTip: "Show the board")
+    let unreadableView = UnreadableNoteView()
     /// On while the board is hidden.
     var showsBoardGlow = false { didSet { boardGlow.isHidden = !showsBoardGlow } }
     /// Called with the selected text when the user turns it into a task.
@@ -62,7 +65,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
         list.configureAsPlainList()
         list.notesView = self
-        list.rowHeight = 36
+        list.rowHeight = NoteCell.row
         list.dataSource = self
         list.delegate = self
         list.setDraggingSourceOperationMask(.copy, forLocal: true) // drop on a column → task
@@ -72,6 +75,8 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         listScroll.documentView = list
         listScroll.configurePlain()
         addSubview(listScroll)
+        elsewhere.isHidden = true
+        addSubview(elsewhere)
 
         textView.configurePlainText()
         textView.usesFindBar = true
@@ -92,6 +97,13 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         editorScroll.layer?.cornerRadius = 12
         editorScroll.layer?.masksToBounds = true
         addSubview(editorScroll)
+        unreadableView.onRetry = { [weak self] in
+            if self?.readAgain() == true { self?.focusEditor() } else { NSSound.beep() }
+        }
+        unreadableView.onShowInFinder = { [weak self] in
+            if let self { showInFinder(currentID) }
+        }
+        addSubview(unreadableView)
         addSubview(boardGlow)
         registerForDraggedTypes([.claymoreTask])
 
@@ -142,10 +154,24 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         let list = listPanel
         titleLabel.frame = NSRect(x: list.minX + 14, y: list.minY + 12, width: 100, height: 16)
         addButton.frame = NSRect(x: list.maxX - 34, y: list.minY + 8, width: 24, height: 24)
-        let listTop = list.minY + 38
-        listScroll.frame = NSRect(x: list.minX, y: listTop, width: list.width, height: max(0, list.maxY - listTop - 6))
+        layOutLists()
         editorScroll.frame = editorPanel
+        unreadableView.frame = editorPanel
         boardGlow.frame = NSRect(x: 0, y: list.minY, width: list.minX, height: list.height)
+    }
+
+    /// What was found elsewhere comes right below the matching notes. If they don't all fit, each scrolls, and it gets
+    /// a bit less than half.
+    private func layOutLists() {
+        let panel = listPanel, top = panel.minY + 38, height = max(0, panel.maxY - top - 6)
+        var listHeight = height
+        if !elsewhere.isHidden {
+            let notesHeight = CGFloat(notes.count - list.hiddenRowIndexes.count) * list.rowHeight
+            let below = min(elsewhere.contentHeight, max(floor(height * 0.45), height - notesHeight))
+            listHeight = min(notesHeight, height - below)
+            elsewhere.frame = NSRect(x: panel.minX, y: top + listHeight, width: panel.width, height: height - listHeight)
+        }
+        listScroll.frame = NSRect(x: panel.minX, y: top, width: panel.width, height: listHeight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -174,13 +200,33 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     /// Stops at the first visible character, so it's cheap enough to check on every keystroke.
     private var editorIsEmpty: Bool {
-        !textView.string.contains { !$0.isWhitespace }
+        !unreadable && !textView.string.contains { !$0.isWhitespace }
+    }
+
+    /// The open note's file can't be read. A message takes the editor's place, and nothing is saved to or removed from disk.
+    private(set) var unreadable = false {
+        didSet {
+            textView.isEditable = !unreadable
+            editorScroll.isHidden = unreadable
+            unreadableView.isHidden = !unreadable
+        }
+    }
+
+    /// Shows the open note if it couldn't be read before and can be now.
+    @discardableResult
+    func readAgain() -> Bool {
+        guard unreadable else { return true }
+        guard Store.shared.savedText(currentID) != nil else { return false }
+        showNote(currentID)
+        reloadList()
+        return true
     }
 
     private func showNote(_ id: UUID) {
         currentID = id
         Store.shared.currentNoteID = id
-        let text = Store.shared.noteText(id)
+        let saved = Store.shared.savedText(id), text = saved ?? ""
+        if unreadable != (saved == nil) { unreadable = saved == nil }
         let attrs = baseAttributes
         textView.updateResizeHandle(at: nil)
         textView.baseAttributes = attrs
@@ -242,6 +288,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     /// Adds images to the open note, below the line at `index` or the cursor.
     func insertImages(_ names: [String], at index: Int? = nil) {
+        if unreadable { newNote() }
         textView.insertImages(names, at: index)
         focusEditor()
     }
@@ -259,7 +306,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         }
     }
 
-    var canSaveToFile: Bool { !editorIsEmpty && window?.attachedSheet == nil }
+    var canSaveToFile: Bool { !editorIsEmpty && !unreadable && window?.attachedSheet == nil }
 
     /// ⌘S: saves a copy of the open note anywhere on the Mac. The note itself keeps autosaving here.
     func saveToFile() {
@@ -280,7 +327,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         }
     }
 
-    func focusEditor() { window?.makeFirstResponder(textView) }
+    func focusEditor() { window?.makeFirstResponder(unreadable ? list : textView) }
 
     @objc private func addClicked() { newNote() }
 
@@ -309,16 +356,93 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
             return (id == currentID && blank) || (Search.isActive && !matchesSearch(notes[row], complete: complete))
         })
         let current = list.hiddenRowIndexes
-        guard hidden != current else { return }
-        syncingSelection = true
-        list.unhideRows(at: current.subtracting(hidden), withAnimation: [])
-        list.hideRows(at: hidden.subtracting(current), withAnimation: [])
-        syncingSelection = false
+        if hidden != current {
+            syncingSelection = true
+            list.unhideRows(at: current.subtracting(hidden), withAnimation: [])
+            list.hideRows(at: hidden.subtracting(current), withAnimation: [])
+            syncingSelection = false
+        }
+        // While searching, each note also shows where it matches.
+        resetExcerpts()
+        let height = Search.isActive ? NoteCell.tallRow : NoteCell.row
+        let wasSearching = list.rowHeight != NoteCell.row
+        if list.rowHeight != height { list.rowHeight = height }
+        if Search.isActive || wasSearching {
+            list.enumerateAvailableRowViews { [self] view, row in
+                if notes.indices.contains(row), !hidden.contains(row), let cell = view.view(atColumn: 0) as? NoteCell { configure(cell, row: row) }
+            }
+        }
+        layOutLists()
+    }
+
+    private func configure(_ cell: NoteCell, row: Int) {
+        let meta = notes[row]
+        cell.title = meta.title
+        cell.pinned = meta.pinned
+        cell.terms = Search.terms
+        cell.excerpt = Search.isActive ? excerpt(of: meta) : nil
+        cell.needsDisplay = true
+    }
+
+    /// The matching line of each note on screen, for the current search. They're looked up in the background, so typing
+    /// never waits for them; until one is there, the row keeps the last one.
+    private var excerpts: [UUID: String] = [:]
+    private var lastExcerpts: [UUID: String] = [:]
+    private var excerptWork: [UUID: DispatchWorkItem] = [:]
+    private static let excerptQueue = DispatchQueue(label: "claymore.excerpts", qos: .userInitiated, attributes: .concurrent)
+
+    private func resetExcerpts() {
+        excerptWork.values.forEach { $0.cancel() }
+        excerptWork = [:]
+        lastExcerpts = Search.isActive ? lastExcerpts.merging(excerpts) { $1 } : [:]
+        excerpts = [:]
+    }
+
+    private func excerpt(of meta: NoteMeta) -> String {
+        if let known = excerpts[meta.id] { return known }
+        if excerptWork[meta.id] == nil { findExcerpt(meta) }
+        return lastExcerpts[meta.id] ?? " " // room for it, so the title doesn't jump
+    }
+
+    private func findExcerpt(_ meta: NoteMeta) {
+        let id = meta.id, terms = Search.terms, isFile = meta.file != nil
+        let open = id == currentID && !unreadable ? textView.plainText : nil // may have unsaved edits
+        let read = Store.shared.textReader(id)
+        var work: DispatchWorkItem!
+        work = DispatchWorkItem { [weak self] in
+            // An opened file's title is its name, not its first line.
+            let text = (open ?? read()).map { (isFile ? "-\n" : "") + Images.strip($0) }
+            let excerpt = text.map { Search.excerpt(of: $0, terms: terms) } ?? ""
+            DispatchQueue.main.async { [work] in
+                guard let self, let work, !work.isCancelled else { return }
+                self.excerptWork[id] = nil
+                self.excerpts[id] = excerpt
+                guard let row = self.notes.firstIndex(where: { $0.id == id }), row < self.list.numberOfRows,
+                      let cell = self.list.view(atColumn: 0, row: row, makeIfNecessary: false) as? NoteCell else { return }
+                self.configure(cell, row: row)
+            }
+        }
+        excerptWork[id] = work
+        Self.excerptQueue.async(execute: work)
+    }
+
+    func showElsewhere(_ items: [FoundItem], terms: [String]) {
+        elsewhere.show(items, terms: terms)
+        elsewhere.isHidden = items.isEmpty
+        layOutLists()
+    }
+
+    /// Opens a note found from another workspace, at the words that were searched for.
+    func reveal(_ id: UUID, terms: [String]) {
+        guard notes.contains(where: { $0.id == id }) else { NSSound.beep(); return }
+        open(id)
+        focusEditor()
+        revealFirstMatch(terms)
     }
 
     private func matchesSearch(_ meta: NoteMeta, complete: Bool) -> Bool {
         // The open note may have unsaved edits. A file's name isn't part of its text.
-        let text = if meta.id == currentID { Search.fold(textView.string) } else if complete { Store.shared.searchText(ofNote: meta.id) } else {
+        let text = if meta.id == currentID && !unreadable { Search.fold(textView.string) } else if complete { Store.shared.searchText(ofNote: meta.id) } else {
             Store.shared.loadedSearchText(ofNote: meta.id) ?? Search.fold(meta.title)
         }
         return Search.matches(folded: meta.file == nil ? text : Search.fold(meta.title) + "\n" + text)
@@ -336,9 +460,9 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     }
 
     /// Selects and flashes the first search word in the open note.
-    private func revealFirstMatch() {
-        guard let term = Search.terms.first else { return }
-        let range = (textView.string as NSString).range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
+    private func revealFirstMatch(_ terms: [String] = Search.terms) {
+        guard let term = terms.first else { return }
+        let range = Search.range(of: term, in: Search.searchable(textView.string))
         guard range.location != NSNotFound else { return }
         textView.setSelectedRange(range)
         textView.scrollRangeToVisible(range)
@@ -355,7 +479,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private func delete(_ id: UUID) {
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
         let text = latestText(of: id)
-        let blank = !text.contains { !$0.isWhitespace } // nothing worth keeping
+        let blank = text.map { !$0.contains { !$0.isWhitespace } } ?? false // nothing worth keeping
         let wasCurrent = id == currentID
         if wasCurrent {
             pendingSave?.cancel()
@@ -378,7 +502,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         guard let meta = notes.first(where: { $0.id == id }) else { return }
         let wasCurrent = id == currentID
         if wasCurrent { textView.breakUndoCoalescing() }
-        guard Store.shared.copyNote(meta, text: latestText(of: id), to: workspace) else {
+        guard let text = latestText(of: id), Store.shared.copyNote(meta, text: text, to: workspace) else {
             WorkspaceMenu.showMoveError(to: workspace, in: window)
             return
         }
@@ -456,17 +580,16 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.reusableView(NoteCell.reuseID) { NoteCell() }
-        cell.title = notes[row].title
-        cell.pinned = notes[row].pinned
-        cell.needsDisplay = true
+        configure(cell, row: row)
         return cell
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { PlainRowView() }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard let text = latestText(of: notes[row].id) else { return nil }
         let item = NSPasteboardItem()
-        item.setString(latestText(of: notes[row].id), forType: .claymoreNote)
+        item.setString(text, forType: .claymoreNote)
         return item
     }
 
@@ -503,8 +626,9 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     }
 
     /// Notes are already plain .txt files, so reveal the file instead of exporting a copy.
-    @objc private func menuShowInFinder() {
-        let id = notes[list.clickedRow].id
+    @objc private func menuShowInFinder() { showInFinder(notes[list.clickedRow].id) }
+
+    private func showInFinder(_ id: UUID) {
         if id == currentID { flush() } // may reorder the list, hence the id above
         let url = Store.shared.noteURL(id)
         if FileManager.default.fileExists(atPath: url.path) {
@@ -514,9 +638,9 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         }
     }
 
-    /// The open note may have unsaved edits, so read it from the editor rather than disk.
-    private func latestText(of id: UUID) -> String {
-        id == currentID ? textView.plainText : Store.shared.noteText(id)
+    /// The open note may have unsaved edits, so read it from the editor rather than disk. Nil if it can't be read.
+    private func latestText(of id: UUID) -> String? {
+        id == currentID && !unreadable ? textView.plainText : Store.shared.savedText(id)
     }
 
     // MARK: - Saving
@@ -536,6 +660,7 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     private func save(sync: Bool, reload: Bool = true) {
         pendingSave?.cancel()
         pendingSave = nil
+        guard !unreadable else { return }
         if Store.shared.saveNote(currentID, text: textView.plainText, sync: sync), reload { reloadList() }
         detectLinks()
     }
@@ -678,6 +803,51 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
     }
 }
 
+/// Takes the editor's place while the open note's file can't be read.
+final class UnreadableNoteView: FlippedView {
+    var onRetry: (() -> Void)?
+    var onShowInFinder: (() -> Void)?
+    private let icon = NSImageView()
+    private let title = NSTextField(labelWithString: "This note can’t be read right now")
+    private let text = NSTextField(labelWithString: "Nothing was deleted: its file is left as it is.")
+    private let retryButton = FlatButton(title: "Try Again", style: .prominent)
+    private let finderButton = FlatButton(title: "Show in Finder", style: .quiet)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        icon.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 34, weight: .light)
+        icon.contentTintColor = .tertiaryLabelColor
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        text.font = .systemFont(ofSize: 13)
+        text.textColor = .secondaryLabelColor
+        for label in [title, text] {
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingTail
+        }
+        for (button, action) in [(retryButton, #selector(retry)), (finderButton, #selector(showInFinder))] {
+            button.target = self
+            button.action = action
+        }
+        for view in [icon, title, text, retryButton, finderButton] { addSubview(view) }
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func retry() { onRetry?() }
+    @objc private func showInFinder() { onShowInFinder?() }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        let y = floor(bounds.midY) - 80, midX = floor(bounds.midX)
+        icon.frame = NSRect(x: midX - 30, y: y, width: 60, height: 46)
+        title.frame = NSRect(x: 8, y: y + 56, width: max(0, bounds.width - 16), height: 20)
+        text.frame = NSRect(x: 8, y: y + 80, width: max(0, bounds.width - 16), height: 18)
+        retryButton.frame = NSRect(x: midX - 104, y: y + 112, width: 90, height: 28)
+        finderButton.frame = NSRect(x: midX - 6, y: y + 112, width: 110, height: 28)
+    }
+}
+
 final class NoteListTableView: NSTableView {
     weak var notesView: NotesView?
 
@@ -693,16 +863,28 @@ final class NoteListTableView: NSTableView {
 /// One row in the notes list, drawn directly.
 final class NoteCell: NSView {
     static let reuseID = NSUserInterfaceItemIdentifier("note")
+    /// Row heights: with the title only, and with an excerpt below it.
+    static let row: CGFloat = 36, tallRow: CGFloat = 52
     private static let font = NSFont.systemFont(ofSize: 13)
     private static let selectedFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    private static let excerptFont = NSFont.systemFont(ofSize: 11)
     private static let lineHeight = NSLayoutManager().defaultLineHeight(for: selectedFont)
 
     private static let pinImage = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
             .applying(NSImage.SymbolConfiguration(paletteColors: [.tertiaryLabelColor])))
 
+    private static let taskImage = NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: "Task")?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor])))
+
     var title = ""
     var pinned = false
+    /// While searching: the line that matches, and the words to mark.
+    var excerpt: String?
+    var terms: [String] = []
+    /// A task among the search results.
+    var isTask = false
 
     override var isFlipped: Bool { true }
 
@@ -711,18 +893,31 @@ final class NoteCell: NSView {
         let rect = bounds.insetBy(dx: 8, dy: 3)
         Draw.roundedBox(rect, radius: 7, fill: selected ? Theme.card : .clear,
                         stroke: selected ? .controlAccentColor : Theme.cardBorder)
-        var textWidth = rect.width - 20
+        let hasExcerpt = excerpt?.isEmpty == false
+        let titleY = hasExcerpt ? rect.minY + 6 : floor((bounds.height - Self.lineHeight) / 2)
+        var textWidth = rect.width - 20, x = rect.minX + 10
+        if isTask, let icon = Self.taskImage {
+            icon.draw(in: NSRect(x: x, y: titleY + floor((Self.lineHeight - icon.size.height) / 2), width: icon.size.width, height: icon.size.height),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            x += icon.size.width + 5
+            textWidth -= icon.size.width + 5
+        }
         if pinned, let pin = Self.pinImage {
             let size = pin.size
-            pin.draw(in: NSRect(x: rect.maxX - 10 - size.width, y: floor((bounds.height - size.height) / 2),
+            pin.draw(in: NSRect(x: rect.maxX - 10 - size.width, y: titleY + floor((Self.lineHeight - size.height) / 2),
                                 width: size.width, height: size.height))
             textWidth -= size.width + 6
         }
         let text = title.isEmpty ? "New Note" : title
         let color: NSColor = title.isEmpty ? .tertiaryLabelColor : selected ? .labelColor : .secondaryLabelColor
-        let h = Self.lineHeight
-        Draw.text(text, in: NSRect(x: rect.minX + 10, y: floor((bounds.height - h) / 2), width: textWidth, height: h),
-                  [.font: selected ? Self.selectedFont : Self.font, .foregroundColor: color])
+        let font = selected ? Self.selectedFont : Self.font, options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        let line = NSRect(x: x, y: titleY, width: textWidth, height: Self.lineHeight)
+        guard excerpt != nil else { Draw.text(text, in: line, [.font: font, .foregroundColor: color]); return }
+        Search.marked(text, terms: terms, [.font: font, .foregroundColor: color]).draw(with: line, options: options)
+        if let excerpt, hasExcerpt {
+            Search.marked(excerpt, terms: terms, [.font: Self.excerptFont, .foregroundColor: NSColor.secondaryLabelColor])
+                .draw(with: NSRect(x: rect.minX + 10, y: titleY + Self.lineHeight + 1, width: rect.width - 20, height: 15), options: options)
+        }
     }
 }
 

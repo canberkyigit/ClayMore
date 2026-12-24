@@ -48,7 +48,10 @@ final class Workspaces {
     private static func load(root: URL, listURL: URL) -> Saved {
         let fm = FileManager.default
         let main = Workspace(id: Workspace.mainID, name: "Main")
-        if let data = try? Data(contentsOf: listURL) {
+        switch SavedFile.read(listURL) {
+        case .missing: break
+        case .unreadable: try? fm.moveItem(at: listURL, to: SavedFile.aside(listURL))
+        case .data(let data):
             if var saved = try? JSONDecoder().decode(Saved.self, from: data) {
                 // An id names a folder, so it has to be one of ours.
                 var seen = Set<String>()
@@ -56,8 +59,7 @@ final class Workspaces {
                 if !seen.contains(main.id) { saved.items.insert(main, at: 0) }
                 return saved
             }
-            let backup = root.appendingPathComponent("workspaces.unreadable-\(Int(Date().timeIntervalSince1970)).json")
-            try? fm.copyItem(at: listURL, to: backup)
+            try? fm.copyItem(at: listURL, to: SavedFile.aside(listURL))
         }
         // No list, or an unreadable one: any folders there are still hold someone's notes.
         let folders = (try? fm.contentsOfDirectory(atPath: root.appendingPathComponent("workspaces").path)) ?? []
@@ -134,6 +136,7 @@ extension Store {
         if FileManager.default.fileExists(atPath: target.noteURL(meta.id).path) { meta.id = UUID() }
         target.addNote(meta, text: text, at: 0)
         target.finishWrites()
+        NotificationCenter.default.post(name: Self.otherWorkspaceDidChange, object: nil)
         let check = Store(workspace: workspace.id)
         return check.notes.contains { $0.id == meta.id } && check.noteText(meta.id) == text
     }
@@ -146,6 +149,7 @@ extension Store {
         if target.locate(task.id) != nil { task.id = UUID() }
         target.insert(task, column: column, row: 0)
         target.finishWrites()
+        NotificationCenter.default.post(name: Self.otherWorkspaceDidChange, object: nil)
         return Store(workspace: workspace.id).locate(task.id) != nil
     }
 

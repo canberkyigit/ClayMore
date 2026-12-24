@@ -18,7 +18,7 @@ if [[ "$MODE" == "test" ]]; then
         "${SOURCES[@]}" Tests/*.swift -o build/ClayMoreTests
     # Each suite gets its own process and empty data folder: the store loads once per process.
     # They run side by side, under their own names so they don't share preferences.
-    # files, images, archive, click and workspaces show the window and need keyboard focus, so those take turns.
+    # files, images, archive, click, workspaces, safety and elsewhere show the window and need keyboard focus, so those take turns.
     OUT=$(mktemp -d)
     run_suites() {
         for suite in "$@"; do
@@ -27,9 +27,9 @@ if [[ "$MODE" == "test" ]]; then
             CLAYMORE_DATA_DIR="$OUT/$suite" "$OUT/ClayMoreTests-$suite" "$suite" > "$OUT/$suite.log" 2>&1 || touch "$OUT/failed"
         done
     }
-    run_suites save & run_suites search & run_suites ux & run_suites tasks & run_suites recovery & run_suites checklists & run_suites board & run_suites speed & run_suites files images archive click workspaces &
+    run_suites save & run_suites search & run_suites ux & run_suites tasks & run_suites recovery & run_suites checklists & run_suites board & run_suites speed & run_suites files images archive click workspaces safety elsewhere &
     wait
-    for suite in save search ux tasks recovery checklists board speed files images archive click workspaces; do cat "$OUT/$suite.log"; done
+    for suite in save search ux tasks recovery checklists board speed files images archive click workspaces safety elsewhere; do cat "$OUT/$suite.log"; done
     failed=0
     [[ -e "$OUT/failed" ]] && failed=1
     rm -rf "$OUT"

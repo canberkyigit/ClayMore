@@ -71,7 +71,8 @@ struct ArchivedNote: Codable {
 
 /// Everything lives in memory; disk writes are debounced and happen off the main thread.
 final class Store {
-    static let shared = Store()
+    /// The open workspace's store; `open` replaces it.
+    private(set) static var shared = Store(workspace: Workspaces.shared.current.id)
     static let columnTitles = ["Todo", "In Progress", "Done"]
 
     static let archiveDidChange = Notification.Name("ClayMoreArchiveDidChange")
@@ -81,6 +82,8 @@ final class Store {
     /// Pinned notes first, then the rest; each group most recently modified first.
     private(set) var notes: [NoteMeta] = []
 
+    /// Id of the workspace this holds.
+    let workspace: String
     private let dir: URL
     private let boardURL: URL
     private let notesDir: URL
@@ -98,16 +101,20 @@ final class Store {
     /// Folded note text for search; built on the first search (never at launch), then kept current on save.
     private var searchTexts: [UUID: String]?
 
-    private init() {
+    /// Opens another workspace. Everything unsaved on screen must have been handed to the store before.
+    static func open(_ workspace: Workspace) {
+        guard workspace.id != shared.workspace else { return }
+        shared.finishWrites()
+        Workspaces.shared.setCurrent(workspace)
+        shared = Store(workspace: workspace.id)
+        shared.removeUnusedImages()
+    }
+
+    /// Reads a workspace from disk. Besides `shared`, only for moving things into one that isn't open.
+    init(workspace: String) {
         let fm = FileManager.default
-        var dataDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ClayMore", isDirectory: true)
-        #if DEBUG
-        if let custom = ProcessInfo.processInfo.environment["CLAYMORE_DATA_DIR"] {
-            dataDir = URL(fileURLWithPath: custom, isDirectory: true)
-        }
-        #endif
-        dir = dataDir
+        self.workspace = workspace
+        dir = Workspaces.shared.folder(workspace)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         boardURL = dir.appendingPathComponent("board.json")
         notesDir = dir.appendingPathComponent("notes", isDirectory: true)
@@ -170,6 +177,13 @@ final class Store {
         sync ? io.sync(execute: work) : io.async(execute: work)
     }
 
+    /// Writes whatever is pending and waits until all of it is on disk.
+    func finishWrites() {
+        flushBoard()
+        flushNotesIndex()
+        io.sync {}
+    }
+
     // MARK: - Board
 
     func locate(_ id: UUID) -> (column: Int, row: Int)? {
@@ -197,6 +211,16 @@ final class Store {
         let task = columns[column].remove(at: row)
         boardChanged()
         return task
+    }
+
+    /// Moves tasks to the top of Done: those in progress first, then those from Todo.
+    func markDone(_ ids: [UUID]) {
+        let ids = Set(ids)
+        let tasks = [1, 0].flatMap { c in columns[c].filter { ids.contains($0.id) } }
+        guard !tasks.isEmpty else { return }
+        for c in 0..<2 { columns[c].removeAll { ids.contains($0.id) } }
+        columns[2].insert(contentsOf: tasks, at: 0)
+        boardChanged()
     }
 
     /// Returns the source column and the final row in the destination column.
@@ -247,8 +271,12 @@ final class Store {
     // MARK: - Notes
 
     var currentNoteID: UUID? {
-        get { UserDefaults.standard.string(forKey: "CurrentNote").flatMap(UUID.init(uuidString:)) }
-        set { UserDefaults.standard.set(newValue?.uuidString, forKey: "CurrentNote") }
+        get { UserDefaults.standard.string(forKey: Self.currentNoteKey(workspace)).flatMap(UUID.init(uuidString:)) }
+        set { UserDefaults.standard.set(newValue?.uuidString, forKey: Self.currentNoteKey(workspace)) }
+    }
+
+    static func currentNoteKey(_ workspace: String) -> String {
+        workspace == Workspace.mainID ? "CurrentNote" : "CurrentNote-" + workspace
     }
 
     func noteURL(_ id: UUID) -> URL {
@@ -283,7 +311,7 @@ final class Store {
         return name
     }
 
-    /// Deletes image files no note or task refers to any more. Runs once, at launch: while the app is open, undo may
+    /// Deletes image files no note or task refers to any more. Runs only when a workspace opens: after that, undo may
     /// still bring an image back. Queued before any other write, so it sees the notes as they were last saved.
     func removeUnusedImages() {
         let dir = dir, notesDir = notesDir, imagesDir = imagesDir, archiveURL = archiveURL

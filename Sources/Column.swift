@@ -8,6 +8,11 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
     private let scroll = NSScrollView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
+    /// In Done only.
+    private let markAllButton = NSButton()
+    var canMarkAllDone = false { didSet { markAllButton.isHidden = !canMarkAllDone } }
+    /// Text typed in the add field but not added yet, by workspace.
+    private var drafts: [String: String] = [:]
 
     private var tasks: [TaskItem] { Store.shared.columns[index] }
 
@@ -22,6 +27,17 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         countLabel.alignment = .right
         addSubview(titleLabel)
         addSubview(countLabel)
+
+        if isDoneColumn {
+            markAllButton.isBordered = false
+            markAllButton.isHidden = true
+            markAllButton.refusesFirstResponder = true
+            markAllButton.toolTip = "Move all tasks in Todo and In Progress to Done"
+            markAllButton.setAccessibilityLabel("Mark all done")
+            markAllButton.target = self
+            markAllButton.action = #selector(markAllClicked)
+            addSubview(markAllButton)
+        }
 
         addField.placeholderAttributedString = NSAttributedString(string: "+  Add task", attributes: [
             .font: NSFont.systemFont(ofSize: 13),
@@ -61,9 +77,28 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         let w = bounds.width
         titleLabel.frame = NSRect(x: 28, y: 12, width: w - 76, height: 16)
         countLabel.frame = NSRect(x: w - 52, y: 12, width: 38, height: 16)
+        if isDoneColumn { layOutMarkAll() }
         let input = inputRect
         addField.frame = NSRect(x: input.minX + 10, y: input.minY + 7, width: input.width - 20, height: 17)
         scroll.frame = NSRect(x: 6, y: input.maxY + 6, width: w - 12, height: max(0, bounds.height - input.maxY - 10))
+    }
+
+    /// Left of the count: a check mark, with the words next to it if the column is wide enough.
+    private func layOutMarkAll() {
+        let text = NSAttributedString(string: "Mark all done", attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        let right = bounds.width - 40, titleEnd: CGFloat = 76
+        let wide = ceil(text.size().width) + 22
+        let showsText = right - wide >= titleEnd
+        markAllButton.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: "Mark all done")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        markAllButton.contentTintColor = .secondaryLabelColor
+        markAllButton.attributedTitle = showsText ? text : NSAttributedString()
+        markAllButton.imagePosition = showsText ? .imageLeading : .imageOnly
+        let width = showsText ? wide : 22
+        markAllButton.frame = NSRect(x: right - width, y: 9, width: width, height: 22)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -87,6 +122,16 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     // MARK: - Data
+
+    /// Shows the open workspace's tasks instead of those of `old`.
+    func loadStore(leaving old: String) {
+        if addField.currentEditor() != nil { window?.makeFirstResponder(nil) }
+        drafts[old] = addField.stringValue
+        addField.stringValue = drafts[Store.shared.workspace] ?? ""
+        table.deselectAll(nil)
+        reload()
+        if table.numberOfRows > 0 { table.scrollRowToVisible(0) }
+    }
 
     func reload() {
         table.reloadData() // also unhides every row
@@ -118,6 +163,7 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
     private func updateCount() {
         let shown = tasks.count - table.hiddenRowIndexes.count
         countLabel.stringValue = shown == 0 ? "" : "\(shown)"
+        if !isDoneColumn { board.updateMarkAllDone() }
     }
 
     func select(row: Int, focus: Bool) {
@@ -257,6 +303,7 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
                 item.target = self
                 item.tag = c
             }
+            if let move = WorkspaceMenu.moveItem(target: self, action: #selector(menuMoveToWorkspace(_:))) { menu.addItem(move) }
             menu.addItem(.separator())
             if isDoneColumn {
                 menu.addItem(withTitle: "Archive", action: #selector(menuArchive), keyEquivalent: "").target = self
@@ -273,6 +320,11 @@ final class ColumnView: FlippedView, NSTableViewDataSource, NSTableViewDelegate,
         }
     }
 
+    @objc private func markAllClicked() { board.markAllDone() }
+    @objc private func menuMoveToWorkspace(_ sender: NSMenuItem) {
+        guard table.clickedRow >= 0, let workspace = WorkspaceMenu.workspace(of: sender) else { return }
+        board.move(column: index, row: table.clickedRow, to: workspace)
+    }
     @objc private func menuArchive() { board.archive(column: index, row: table.clickedRow) }
     @objc private func menuArchiveAll() { board.archiveDone() }
 

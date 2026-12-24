@@ -41,6 +41,7 @@ To update later: `git pull && ./build.sh install`.
 **Board**
 - Three columns: Todo, In Progress, Done. Drag cards between them.
 - Each task has a name, an optional description, and a priority (shown as a colored stripe).
+- *Mark all done* at the top of Done moves every task there (only those the search shows, if you're searching). ⌘Z puts them back.
 - Archive finished work: right-click the Done column → *Archive All Done Tasks*. It's in the archive's *Tasks* tab.
 
 **Notes**
@@ -68,6 +69,13 @@ To update later: `git pull && ./build.sh install`.
 - The button at the top right opens the archive: deleted notes, and deleted or archived tasks, with a preview. *Restore* puts one back where it came from; *Delete* there is permanent.
 - The search box searches the archive while it's open. Esc closes it.
 
+**Workspaces**
+- Keep work and personal things apart: each workspace has its own board, notes, search and archive. The button left of the archive shows which one is open; click it to switch, or to add, rename or delete one. **⌘1**–**⌘9** switch directly.
+- What you already have is the first workspace, *Main*. Rename it as you like.
+- Right-click a note or a card → *Move to Workspace*. Its images go along.
+- Deleting a workspace asks first and moves its folder to the Trash. The first one can't be deleted.
+- ⌘Z doesn't reach back past a switch; what you deleted is still in that workspace's archive.
+
 **Notes ↔ tasks**
 - Drag a note onto a column to turn it into a task (first line → name, the rest → description, images included). The note is kept.
 - Select several lines, right-click → *Create N Tasks, One per Line*: each becomes a card in Todo. An image goes with the line above it.
@@ -93,6 +101,7 @@ To update later: `git pull && ./build.sh install`.
 | ⌘J / ⌘B | Jump to notes / board |
 | ⌘T | Create a task from the selected note text |
 | ⇧⌘A | Open / close the archive |
+| ⌘1 – ⌘9 | Switch to a workspace |
 | ⇧⌘I | Insert an image |
 | ⌘S | Save the open note as a file |
 | ⌘F | Find in note |
@@ -121,6 +130,8 @@ Everything lives in `~/Library/Application Support/ClayMore/`:
 | `notes/images/` | Images in notes |
 | `archive.json` | Archived and deleted tasks |
 | `archived-notes.json` | Which notes are deleted (their text stays in `notes/`) |
+| `workspaces.json` | Names of the workspaces, and which one is open |
+| `workspaces/<id>/` | Every workspace but the first, each with the files above |
 
 Notes are ordinary `.txt` files, so you can open them with any editor. Time Machine backs this folder up like the rest of your home folder.
 
@@ -136,4 +147,4 @@ Notes are ordinary `.txt` files, so you can open them with any editor. Time Mach
 
 The app is a handful of files in `Sources/`, built directly with `swiftc` — no Xcode project. Views are laid out by hand and cards are drawn directly rather than built from subviews, which keeps launch and scrolling fast.
 
-The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `files`, `images`, `archive`, `click`) runs in its own process; the last four launch the full app, so its window flashes up and takes focus for a moment.
+The tests drive the real views and store against a throwaway data folder, so they never touch your notes. Each suite (`save`, `search`, `ux`, `tasks`, `recovery`, `files`, `images`, `archive`, `click`, `workspaces`) runs in its own process; the last five launch the full app, so its window flashes up and takes focus for a moment.

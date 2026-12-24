@@ -68,10 +68,10 @@ enum Files {
         }
     }
 
-    static func showErrors(_ errors: [String], in window: NSWindow?) {
+    static func showErrors(_ errors: [String], title: String? = nil, in window: NSWindow?) {
         guard !errors.isEmpty, let window else { return }
         let alert = NSAlert()
-        alert.messageText = errors.count == 1 ? "Couldn’t open the file" : "Couldn’t open \(errors.count) files"
+        alert.messageText = title ?? (errors.count == 1 ? "Couldn’t open the file" : "Couldn’t open \(errors.count) files")
         alert.informativeText = errors.joined(separator: "\n")
         alert.beginSheetModal(for: window)
     }
@@ -90,11 +90,13 @@ enum Files {
         }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("ClayMore-\(UUID().uuidString)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)) != nil else { return false }
+        let store = Store.shared
         if let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !promises.isEmpty {
             var left = promises.reduce(0) { $0 + max(1, $1.fileTypes.count) }
             for promise in promises {
                 promise.receivePromisedFiles(atDestination: temp, options: [:], operationQueue: .main) { url, error in
-                    if error == nil { done([url]) } else { NSSound.beep() }
+                    // Not into another workspace, if that was opened meanwhile.
+                    if error == nil, store === Store.shared { done([url]) } else { NSSound.beep() }
                     left -= 1
                     if left == 0 { try? FileManager.default.removeItem(at: temp) }
                 }

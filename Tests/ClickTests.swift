@@ -15,16 +15,16 @@ private func dragDivider(in window: NSWindow) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: then)
     }
     let start = split.subviews[0].frame.maxX
-    let purple = split.dividerGlow
-    check("a purple line marks the divider with both open", !purple.isHidden && abs(purple.frame.midX - start - 0.5) < 1.5
-          && purple.frame.height == split.bounds.height - Theme.topInset - 12, purple.frame)
+    let middle = split.dividerGlow
+    check("a gold line marks the divider with both open", !middle.isHidden && abs(middle.frame.midX - start - 0.5) < 1.5
+          && middle.frame.height == split.bounds.height - Theme.topInset - 12, middle.frame)
     drag(from: start, to: 3) {
         check("dragging to the left edge leaves only notes", split.boardHidden && !split.notesHidden
               && split.subviews[1].frame.width >= width - 1, split.subviews.map(\.frame))
         let glow = split.subviews[1].subviews.compactMap { $0 as? EdgeGlow }.first
         let redGlow = split.subviews[0].subviews.compactMap { $0 as? EdgeGlow }.first
         check("a glowing line marks the hidden board", glow?.isHidden == false)
-        check("the purple one is off then", purple.isHidden)
+        check("the gold one is off then", middle.isHidden)
         let again = MainSplitView(frame: split.frame, board: BoardView(frame: .zero), notes: NotesView(frame: .zero))
         check("the hidden side is remembered", again.boardHidden && !again.notesHidden, again.subviews.map(\.frame))
         // The gap between the note list and the editor: nothing there, so nothing may happen.
@@ -37,14 +37,14 @@ private func dragDivider(in window: NSWindow) {
             check("dragging in from the left brings the board back", !split.boardHidden
                   && abs(split.subviews[0].frame.width - 600) < 12, split.subviews.map(\.frame))
             check("the line goes away with the board back", glow?.isHidden == true)
-            check("and the purple one is on the divider again", !purple.isHidden && abs(purple.frame.midX - split.subviews[0].frame.maxX - 0.5) < 1.5, purple.frame)
+            check("and the gold one is on the divider again", !middle.isHidden && abs(middle.frame.midX - split.subviews[0].frame.maxX - 0.5) < 1.5, middle.frame)
             let between = split.subviews[0].subviews[0].frame.maxX + 5, before = split.subviews[0].frame.width
             drag(from: between, to: between + 200) {
             check("dragging between two columns leaves the divider alone", split.subviews[0].frame.width == before, split.subviews.map(\.frame))
             drag(from: split.subviews[0].frame.maxX, to: width - 3) {
                 check("dragging to the right edge leaves only the board", split.notesHidden && !split.boardHidden
                       && split.subviews[0].frame.width >= width - 1, split.subviews.map(\.frame))
-                check("a red line marks the hidden notes, the blue one is off", redGlow?.isHidden == false && glow?.isHidden == true && purple.isHidden)
+                check("a red line marks the hidden notes, the blue one is off", redGlow?.isHidden == false && glow?.isHidden == true && middle.isHidden)
                 check("typing can't reach the hidden notes", !(window.firstResponder is EditorTextView))
                 drag(from: width - 8, to: width - 500) {
                     check("the red line goes away with the notes back", redGlow?.isHidden == true)

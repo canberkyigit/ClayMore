@@ -65,7 +65,7 @@ final class MainSplitView: NSSplitView, NSSplitViewDelegate {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance { dividerGlow.setColor(.systemPurple) }
+        effectiveAppearance.performAsCurrentDrawingAppearance { dividerGlow.setColor(Theme.divider) }
     }
 
     private func panesMayHaveChanged() {
@@ -235,7 +235,7 @@ final class GlowLine: CAGradientLayer {
 
 /// Glowing line in the margin on the side where something is hidden: it's there, pull it out.
 /// Its color tells the modes apart: blue on the left for just notes, red on the right for just the board
-/// (and purple between them for both, which is `MainSplitView`'s own).
+/// (and gold between them for both, which is `MainSplitView`'s own).
 /// Clicks and drags on it go to `MainSplitView`.
 final class EdgeGlow: NSView {
     private let line = GlowLine()

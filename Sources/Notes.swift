@@ -92,15 +92,23 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
 
         resizeSubviews(withOldSize: .zero)
 
-        let store = Store.shared
-        let start = store.notes.first(where: { $0.id == store.currentNoteID }) ?? store.notes.first ?? store.createNote()
-        showNote(start.id)
-        // Every launch starts on a blank note; the last one stays in the list.
-        if !editorIsEmpty { showNote(store.createNote().id) }
-        reloadList()
+        loadStore()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Shows the open workspace's notes, at launch and after switching to another one.
+    func loadStore() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        selections = [:]
+        let store = Store.shared
+        let start = store.notes.first(where: { $0.id == store.currentNoteID }) ?? store.notes.first ?? store.createNote()
+        showNote(start.id)
+        // Always start on a blank note; the last one stays in the list.
+        if !editorIsEmpty { showNote(store.createNote().id) }
+        reloadList()
+    }
 
     // MARK: - Layout & drawing
 
@@ -351,6 +359,25 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         undoManager?.setActionName("Delete Note")
     }
 
+    /// Moves the note to another workspace. No undo: that could only bring it back while this one stays open.
+    func move(_ id: UUID, to workspace: Workspace) {
+        guard let meta = notes.first(where: { $0.id == id }) else { return }
+        let wasCurrent = id == currentID
+        if wasCurrent { textView.breakUndoCoalescing() }
+        guard Store.shared.copyNote(meta, text: latestText(of: id), to: workspace) else {
+            WorkspaceMenu.showMoveError(to: workspace, in: window)
+            return
+        }
+        if wasCurrent {
+            pendingSave?.cancel()
+            pendingSave = nil
+        }
+        Store.shared.deleteNote(id)
+        selections[id] = nil
+        if wasCurrent { showNote((notes.first ?? Store.shared.createNote()).id) }
+        reloadList()
+    }
+
     // MARK: - List
 
     func numberOfRows(in tableView: NSTableView) -> Int { notes.count }
@@ -383,12 +410,20 @@ final class NotesView: FlippedView, NSTextViewDelegate, NSTextStorageDelegate, N
         menu.addItem(withTitle: pinTitle, action: #selector(menuTogglePin), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(menuShowInFinder), keyEquivalent: "").target = self
         let meta = notes[list.clickedRow]
+        if let move = WorkspaceMenu.moveItem(target: self, action: #selector(menuMoveToWorkspace(_:))) {
+            menu.addItem(move)
+        }
         menu.addItem(InfoMenu.item(created: meta.created, edited: meta.modified))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Delete Note", action: #selector(menuDelete), keyEquivalent: "").target = self
     }
 
     @objc private func menuDelete() { delete(notes[list.clickedRow].id) }
+
+    @objc private func menuMoveToWorkspace(_ sender: NSMenuItem) {
+        guard list.clickedRow >= 0, let workspace = WorkspaceMenu.workspace(of: sender) else { return }
+        move(notes[list.clickedRow].id, to: workspace)
+    }
 
     @objc private func menuTogglePin() {
         Store.shared.togglePin(notes[list.clickedRow].id)

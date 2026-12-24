@@ -21,6 +21,7 @@ final class BoardView: FlippedView {
             addSubview(c)
         }
         addSubview(notesGlow)
+        updateMarkAllDone()
         resizeSubviews(withOldSize: .zero)
         // Archiving and restoring change columns from outside.
         NotificationCenter.default.addObserver(forName: Store.archiveDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -51,6 +52,26 @@ final class BoardView: FlippedView {
         // Board | Notes separator, right next to the (invisible) split divider, spanning the panels only.
         Theme.divider.setFill()
         NSRect(x: bounds.maxX - 1, y: Theme.topInset, width: 1, height: max(0, bounds.height - Theme.topInset - 12)).fill()
+    }
+
+    // MARK: - Workspaces
+
+    /// Saves and closes the task being edited, if any.
+    func closeEditor() { popover?.close() }
+
+    /// Shows the open workspace's tasks. Text typed but not added yet stays with the workspace it was typed in.
+    func loadStore(leaving old: String) { columns.forEach { $0.loadStore(leaving: old) } }
+
+    /// Moves the task to the same column of another workspace.
+    func move(column c: Int, row: Int, to workspace: Workspace) {
+        let task = Store.shared.columns[c][row]
+        guard Store.shared.copyTask(task, column: c, to: workspace) else {
+            WorkspaceMenu.showMoveError(to: workspace, in: window)
+            return
+        }
+        Store.shared.remove(column: c, row: row)
+        columns[c].reload()
+        columns[c].select(row: min(row, columns[c].table.numberOfRows - 1), focus: false)
     }
 
     // MARK: - Focus
@@ -118,6 +139,37 @@ final class BoardView: FlippedView {
             board.columns.forEach { $0.reload() }
         }
         undoManager?.setActionName("Create Tasks")
+    }
+
+    /// The tasks "Mark all done" would move: all in Todo and In Progress, except those the search hides.
+    private var unfinished: [(column: Int, row: Int, id: UUID)] {
+        columns.prefix(2).flatMap { col in
+            Store.shared.columns[col.index].enumerated()
+                .filter { !col.table.hiddenRowIndexes.contains($0.offset) }
+                .map { (col.index, $0.offset, $0.element.id) }
+        }
+    }
+
+    /// The button is only there while there's something to mark.
+    func updateMarkAllDone() {
+        if columns.count == 3 { columns[2].canMarkAllDone = !unfinished.isEmpty }
+    }
+
+    /// Moves every task to Done. One ⌘Z puts them all back where they were.
+    func markAllDone() {
+        let moved = unfinished
+        guard !moved.isEmpty else { return }
+        Store.shared.markDone(moved.map(\.id))
+        columns.forEach { $0.reload() }
+        columns[2].table.scrollRowToVisible(0)
+        undoManager?.registerUndo(withTarget: self) { board in
+            // Top to bottom, so each lands in its old row. Those moved out of Done meanwhile stay where they are.
+            for task in moved where Store.shared.locate(task.id)?.column == 2 {
+                _ = Store.shared.move(task.id, to: task.column, row: task.row)
+            }
+            board.columns.forEach { $0.reload() }
+        }
+        undoManager?.setActionName("Mark All Done")
     }
 
     // MARK: - Images

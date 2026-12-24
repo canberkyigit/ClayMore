@@ -72,6 +72,9 @@ enum MainMenu {
             item("Archive Done Tasks", #selector(AppDelegate.archiveDoneTasks(_:))),
         ])
 
+        // Filled in when it opens, and when a shortcut is looked up.
+        submenu("Workspace", []).delegate = NSApp.delegate as? AppDelegate
+
         submenu("View", [
             item("Bigger Note Text", #selector(AppDelegate.biggerFont(_:)), "+"),
             item("Smaller Note Text", #selector(AppDelegate.smallerFont(_:)), "-"),

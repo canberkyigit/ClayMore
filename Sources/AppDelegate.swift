@@ -1,7 +1,7 @@
 import AppKit
 import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFieldDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFieldDelegate, NSMenuDelegate {
     private var window: NSWindow!
     private var board: BoardView!
     private var notes: NotesView!
@@ -12,9 +12,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var launchedAtLogin = false
     private var windowWasClosed = false
     private let archiveButton = ArchiveButton()
+    private let workspaceButton = WorkspaceButton()
+    private var archiveBuilt = false
     /// Built when first opened.
     private lazy var archiveView: ArchiveView = {
         let view = ArchiveView(frame: split.frame)
+        archiveBuilt = true
         view.autoresizingMask = [.width, .height]
         view.onClose = { [weak self] in self?.closeArchive() }
         view.onNoteRestored = { [weak self] in self?.notes.reloadList() }
@@ -210,6 +213,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         archiveButton.frame = NSRect(x: root.bounds.width - 12 - 34, y: searchBox.frame.minY, width: 34, height: height)
         archiveButton.autoresizingMask = [.minXMargin, .minYMargin]
         root.addSubview(archiveButton)
+
+        workspaceButton.target = self
+        workspaceButton.action = #selector(showWorkspaceMenu(_:))
+        workspaceButton.autoresizingMask = [.minXMargin, .minYMargin]
+        root.addSubview(workspaceButton)
+        updateWorkspaceButton()
+    }
+
+    private func updateWorkspaceButton() {
+        workspaceButton.name = Workspaces.shared.current.name
+        let width = workspaceButton.fittingWidth, archive = archiveButton.frame
+        workspaceButton.frame = NSRect(x: archive.minX - 8 - width, y: archive.minY, width: width, height: archive.height)
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -280,10 +295,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return !Store.shared.columns[2].isEmpty
         case #selector(saveToFile(_:)):
             return !archiveOpen && !split.notesHidden && notes.canSaveToFile
+        case #selector(openWorkspace(_:)), #selector(newWorkspace(_:)), #selector(renameWorkspace(_:)), #selector(deleteWorkspace(_:)):
+            return canSwitchWorkspace
         default:
             break
         }
         return true
+    }
+
+    // MARK: - Workspaces
+
+    func menuNeedsUpdate(_ menu: NSMenu) { WorkspaceMenu.fill(menu, target: self) }
+
+    @objc private func showWorkspaceMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        WorkspaceMenu.fill(menu, target: self)
+        // Its right edge lines up with the button's.
+        menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 6), in: sender)
+    }
+
+    /// Not while a sheet is open: what it's about to do belongs to the workspace it was opened in.
+    private var canSwitchWorkspace: Bool { window.attachedSheet == nil }
+
+    @objc func openWorkspace(_ sender: NSMenuItem) {
+        if let workspace = WorkspaceMenu.workspace(of: sender) { switchWorkspace(to: workspace) }
+    }
+
+    func switchWorkspace(to workspace: Workspace) {
+        guard canSwitchWorkspace, workspace.id != Workspaces.shared.current.id else { return }
+        showWindow()
+        // Everything on screen goes to the workspace it belongs to first.
+        board.closeEditor()
+        flush()
+        if archiveOpen {
+            // At once, not faded: its rows belong to the workspace being left.
+            archiveButton.isOpen = false
+            split.isHidden = false
+            archiveView.removeFromSuperview()
+        }
+        setSearch("")
+        notes.textView.breakUndoCoalescing()
+
+        let old = Workspaces.shared.current.id
+        Store.open(workspace)
+        board.loadStore(leaving: old)
+        notes.loadStore()
+        if archiveBuilt { archiveView.show(.notes) }
+        // Undoing something from the other workspace would put it in this one.
+        window.undoManager?.removeAllActions()
+        updateWorkspaceButton()
+        if split.notesHidden { window.makeFirstResponder(nil) } else { notes.focusEditor() }
+    }
+
+    @objc func newWorkspace(_ sender: Any?) {
+        askName(renaming: nil) { [weak self] name in
+            self?.switchWorkspace(to: try Workspaces.shared.add(name: name))
+        }
+    }
+
+    @objc func renameWorkspace(_ sender: Any?) {
+        askName(renaming: Workspaces.shared.current) { [weak self] name in
+            try Workspaces.shared.renameCurrent(to: name)
+            self?.updateWorkspaceButton()
+        }
+    }
+
+    private func askName(renaming workspace: Workspace?, then: @escaping (String) throws -> Void) {
+        guard canSwitchWorkspace else { return }
+        showWindow()
+        WorkspaceNamePrompt(renaming: workspace).ask(in: window) { [weak self] name in
+            // Once the sheet is gone, as nothing switches under one.
+            DispatchQueue.main.async {
+                do { try then(name) } catch { Files.showErrors([error.localizedDescription], title: "Couldn’t save the workspace", in: self?.window) }
+            }
+        }
+    }
+
+    @objc func deleteWorkspace(_ sender: Any?) {
+        let workspace = Workspaces.shared.current
+        guard canSwitchWorkspace, !workspace.isMain else { return }
+        showWindow()
+        flush()
+        let tasks = Store.shared.columns.joined().count, notes = Store.shared.notes.filter { !$0.title.isEmpty }.count
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(workspace.name)”?"
+        alert.informativeText = "Its \(notes) note\(notes == 1 ? "" : "s"), \(tasks) task\(tasks == 1 ? "" : "s") and archive move to the Trash."
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let main = Workspaces.shared.all.first(where: \.isMain) { self.switchWorkspace(to: main) }
+                do { try Workspaces.shared.delete(workspace) } catch {
+                    Files.showErrors([error.localizedDescription], title: "Couldn’t delete “\(workspace.name)”", in: self.window)
+                }
+            }
+        }
     }
 
     // MARK: - Archive & selection → task

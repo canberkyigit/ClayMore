@@ -28,6 +28,9 @@ enum Theme {
     /// Note editor panel: white paper in light mode, a column-like panel in dark mode.
     static let notesBG = NSColor.dynamic(light: 0xFFFFFF, dark: 0x1B1C20)
 
+    /// The line between the board and the notes. Pale, to stay clear of the orange of medium priority.
+    static let divider = NSColor.dynamic(light: 0xC29B2E, dark: 0xF2DA8C)
+
     static let accents: [NSColor] = [
         NSColor(hex: 0x5B8DEF), // Todo
         NSColor(hex: 0xF0A33A), // In Progress
